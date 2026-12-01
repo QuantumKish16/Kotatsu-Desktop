@@ -6,7 +6,8 @@ An unofficial desktop port of [Kotatsu-Redo](https://github.com/Kotatsu-Redo/Kot
 ![Platform](https://shields.io)
 ![Kotlin](https://shields.io)
 ![Compose Multiplatform](https://shields.io)
-
+![Total Downloads](https://shields.io)
+![Latest Release Downloads](https://shields.io)
 ---
 ## 📸 Screenshots
 
