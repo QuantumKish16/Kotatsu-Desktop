@@ -1,0 +1,69 @@
+name: Bug Report
+description: Report a crash, UI glitch, or unexpected behavior in Kotatsu Desktop
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! If you used **Menu (⋮) → Send Feedback / Report Bug** inside the app, your diagnostics may already be copied to your clipboard.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected to happen instead.
+      placeholder: When I switch to Two-Page Spread mode and press the right arrow key...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: How can we reproduce this issue?
+      value: |
+        1. Open...
+        2. Click on...
+        3. See error...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: version
+    attributes:
+      label: Kotatsu Desktop Version
+      options:
+        - v0.3.0
+        - v0.2.0
+        - Built from source (master)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install_type
+    attributes:
+      label: Installation Type
+      options:
+        - Windows Installer (.msi)
+        - Windows Portable (.zip)
+        - Gradle / IntelliJ Run
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating System & Java Version
+      placeholder: e.g., Windows 11 23H2 / Bundled Runtime (or JDK 21)
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Diagnostics / Error Logs
+      description: Paste the Environment & Diagnostics block from the app (or any stack trace/screenshots).
+      render: text
+    validations:
+      required: false
