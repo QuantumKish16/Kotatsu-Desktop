@@ -1,0 +1,30 @@
+version: 2
+updates:
+  # Check Kotlin, Compose Multiplatform, OkHttp, Coil & Gradle libraries
+  - package-ecosystem: "gradle"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    groups:
+      kotlin-and-compose:
+        patterns:
+          - "org.jetbrains.*"
+          - "androidx.*"
+      networking-and-images:
+        patterns:
+          - "com.squareup.*"
+          - "io.coil-kt.*"
+    labels:
+      - "dependencies"
+
+  # Check GitHub Actions workflows (if you add .github/workflows later)
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 3
+    labels:
+      - "dependencies"
