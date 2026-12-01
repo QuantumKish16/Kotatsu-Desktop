@@ -16,8 +16,8 @@ dependencies {
 
     implementation(libs.compose.uiToolingPreview)
     // Coil 3 for loading manga covers & pages using your OkHttpClient
-    implementation("io.coil-kt.coil3:coil-compose:3.1.0")
-    implementation("io.coil-kt.coil3:coil-network-okhttp:3.1.0")
+    implementation("io.coil-kt.coil3:coil-compose:3.6.3")
+    implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
     implementation("org.jetbrains.compose.material:material-icons-extended:1.7.3")
 }
 
