@@ -10,7 +10,7 @@ dependencies {
     implementation(project(":shared"))
 
     implementation(compose.desktop.currentOs)
-    implementation(libs.androidx.foundation.desktop)
+//    implementation(libs.androidx.foundation.desktop)
     implementation("org.jetbrains.compose.material3:material3:1.9.0")
     implementation(libs.kotlinx.coroutinesSwing)
 
@@ -25,23 +25,43 @@ compose.desktop {
     application {
         mainClass = "com.kishore.kotatsu.MainKt"
 
-        nativeDistributions {
-            targetFormats(TargetFormat.Msi, TargetFormat.Exe)
-            packageName = "Kotatsu Desktop"
-            packageVersion = "0.2.0"
-            description = "Desktop Manga Reader powered by Kotatsu Parsers"
-            vendor = "Kishore"
+        buildTypes.release.proguard {
+            isEnabled.set(false)
+        }
 
-            modules("java.sql", "java.naming", "jdk.crypto.ec", "java.desktop")
+        nativeDistributions {
+            targetFormats(
+                org.jetbrains.compose.desktop.application.dsl.TargetFormat.Msi,
+                org.jetbrains.compose.desktop.application.dsl.TargetFormat.Exe
+            )
+            packageName = "KotatsuDesktop"
+            packageVersion = "0.3.0"
+
+            modules(
+                "java.base",
+                "java.desktop",
+                "java.logging",
+                "java.management",
+                "java.net.http",
+                "java.naming",
+                "java.sql",
+                "java.xml",
+                "jdk.crypto.ec",
+                "jdk.localedata",
+                "jdk.unsupported",
+                "jdk.zipfs"
+            )
 
             windows {
+                iconFile.set(project.file("src/main/resources/app_icon.ico"))
                 menuGroup = "Kotatsu Desktop"
-                upgradeUuid = "8f4b2c1a-9d3e-4f7b-b6a2-1c5e8d9f0a3b"
                 shortcut = true
-                dirChooser = true
+                menu = true
+                upgradeUuid = "8f4b2c91-3e7a-4d19-9b62-1a5c8e0f4d23"
             }
         }
     }
 }
+
 
 

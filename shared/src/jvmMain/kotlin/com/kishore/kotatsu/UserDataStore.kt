@@ -36,8 +36,12 @@ data class SavedManga(
     val authors: Set<String> = emptySet(),
     val stateName: String? = null,
     val sourceName: String,
-    val addedAt: Long = System.currentTimeMillis()
-) {
+    val addedAt: Long = System.currentTimeMillis(),
+    val newChaptersCount: Int = 0,
+    val lastCheckedChapterCount: Int = 0,
+
+)
+ {
     // Converts this saved JSON record back into a Kotatsu Manga object so getDetails() works seamlessly!
     @OptIn(DirectParsersAccess::class)
     fun toKotatsuManga(): Manga? {
@@ -150,17 +154,52 @@ data class CachedMangaDetails(
 
 @Serializable
 data class AppSettings(
-    val defaultLanguage: String = "en",
+    val darkTheme: Boolean = true,
     val hideNsfw: Boolean = true,
-    val defaultReaderModeName: String = "WEBTOON",
-    val defaultRtl: Boolean = true,
+    val defaultLanguage: String = "en",
+    val defaultReaderModeName: String = "SINGLE",
+    val defaultRtl: Boolean = false,
     val maxSearchSources: Int = 60,
-    val darkTheme: Boolean = false,
-    val preloadPagesCount: Int = 3,
+    val compactGrid: Boolean = false,
     val incognitoMode: Boolean = false,
-    val compactGrid: Boolean = false
+    val preloadPagesCount: Int = 3,
+    val customUserAgent: String = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    // v0.3.0 Network & Proxy Settings
+    val proxyEnabled: Boolean = false,
+    val proxyType: String = "HTTP",
+    val proxyHost: String = "127.0.0.1",
+    val proxyPort: Int = 7890,
+    val mangadexClearanceCookie: String = "",
+    // v0.3.0 Reader Customization Settings
+    val readerBackgroundName: String = "DARK_GRAY", // DARK_GRAY, PURE_BLACK, SEPIA, WHITE
+    val readerFitModeName: String = "FIT_SCREEN",   // FIT_SCREEN, FIT_WIDTH, ORIGINAL
+    val webtoonMaxWidthDp: Int = 950,               // 750, 950, 1200, 0 (Full Width)
+    val webtoonPageGapDp: Int = 0,                  // 0, 8, 16
+    val hudAutoHideMillis: Long = 2500L,            // 1500, 2500, 5000, 0 (Never)
+    val showCornerPageCounter: Boolean = true,
+    // v0.3.0 Reader Color Correction & Webtoon Scale
+    val webtoonWidthPercent: Float = 0.75f, // 0.35f (Minimized) to 1.0f (Full Width)
+    val readerInvertColors: Boolean = false,
+    val readerGrayscale: Boolean = false,
+    val readerBrightness: Float = 0f,       // -0.5f to +0.5f
+    val readerContrast: Float = 1f,         // 0.5f to 2.0f
+    val readerBlueFilter: Boolean = false,
+    // v0.3.0 Auto-Update & Notification Settings
+    val autoCheckUpdatesEnabled: Boolean = true,
+    val updateCheckIntervalHours: Int = 6,
+    val notifyOnNewChapters: Boolean = true,
+    val lastAutoUpdateCheckMillis: Long = 0L
+
 )
 
+
+
+@Serializable
+data class PerMangaReaderSettings(
+    val readerModeName: String = "SINGLE",
+    val isRightToLeft: Boolean = false,
+    val webtoonWidthPercent: Float = 0.75f
+)
 
 @Serializable
 data class KotatsuBackupData(
@@ -169,8 +208,10 @@ data class KotatsuBackupData(
     val settings: AppSettings = AppSettings(),
     val favorites: List<SavedManga> = emptyList(),
     val history: List<ReadingHistoryEntry> = emptyList(),
-    val cachedDetails: Map<Long, CachedMangaDetails> = emptyMap()
+    val cachedDetails: Map<Long, CachedMangaDetails> = emptyMap(),
+    val perMangaReaderSettings: Map<Long, PerMangaReaderSettings> = emptyMap()
 )
+
 
 
 class UserDataStore {
@@ -222,6 +263,16 @@ class UserDataStore {
     fun getHistoryForManga(mangaId: Long): ReadingHistoryEntry? =
         currentData.history.find { it.manga.id == mangaId }
 
+    fun getPerMangaReaderSettings(mangaId: Long): PerMangaReaderSettings? =
+        currentData.perMangaReaderSettings[mangaId]
+
+    fun savePerMangaReaderSettings(mangaId: Long, prefs: PerMangaReaderSettings) {
+        currentData = currentData.copy(
+            perMangaReaderSettings = currentData.perMangaReaderSettings + (mangaId to prefs)
+        )
+        saveToDisk()
+    }
+
     @OptIn(DirectParsersAccess::class)
     fun toggleFavorite(manga: Manga, source: MangaParserSource): Boolean {
         val exists = isFavorite(manga.id)
@@ -257,6 +308,8 @@ class UserDataStore {
         currentData = currentData.copy(history = listOf(newEntry) + otherEntries)
         saveToDisk()
     }
+
+
 
     // --- BACKUP & RESTORE ---
 
@@ -490,6 +543,35 @@ class UserDataStore {
 
         return importedFavorites.size to importedHistory.size
     }
+
+    fun updateFavoriteNewChapterCount(mangaId: Long, newCount: Int, latestTotalChapters: Int) {
+        val updatedFavorites = currentData.favorites.map { fav ->
+            if (fav.id == mangaId) {
+                fav.copy(
+                    newChaptersCount = newCount.coerceAtLeast(0),
+                    lastCheckedChapterCount = latestTotalChapters.coerceAtLeast(fav.lastCheckedChapterCount)
+                )
+            } else fav
+        }
+        currentData = currentData.copy(favorites = updatedFavorites)
+        saveToDisk()
+    }
+
+    fun clearFavoriteNewChapterBadge(mangaId: Long, currentTotalChapters: Int = 0) {
+        val updatedFavorites = currentData.favorites.map { fav ->
+            if (fav.id == mangaId) {
+                fav.copy(
+                    newChaptersCount = 0,
+                    lastCheckedChapterCount = currentTotalChapters.coerceAtLeast(fav.lastCheckedChapterCount)
+                )
+            } else fav
+        }
+        currentData = currentData.copy(favorites = updatedFavorites)
+        saveToDisk()
+        clearNewChaptersBadge(mangaId)
+    }
+
+
 
 
 

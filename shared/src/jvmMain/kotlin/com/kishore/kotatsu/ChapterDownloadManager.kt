@@ -153,6 +153,92 @@ class ChapterDownloadManager(
         return summaries.sortedByDescending { it.updatedAt }
     }
 
+    fun hasDownloadedChapters(mangaId: Long): Boolean {
+        val mangaDir = File(defaultDownloadsDir, mangaId.toString())
+        if (!mangaDir.exists() || !mangaDir.isDirectory) return false
+        return mangaDir.listFiles()?.any { file ->
+            (file.isDirectory && (file.listFiles()?.isNotEmpty() == true)) ||
+                    file.name.endsWith(".cbz", ignoreCase = true)
+        } == true
+    }
+
+    fun getDownloadedChapterCount(mangaId: Long): Int {
+        val mangaDir = File(defaultDownloadsDir, mangaId.toString())
+        if (!mangaDir.exists() || !mangaDir.isDirectory) return 0
+        return mangaDir.listFiles()?.count { file ->
+            (file.isDirectory && (file.listFiles()?.isNotEmpty() == true)) ||
+                    file.name.endsWith(".cbz", ignoreCase = true)
+        } ?: 0
+    }
+
+
+    @OptIn(org.koitharu.kotatsu.parsers.DirectParsersAccess::class)
+    fun getLocalChapterPages(
+        mangaId: Long,
+        chapterId: Long,
+        source: org.koitharu.kotatsu.parsers.model.MangaParserSource
+    ): List<org.koitharu.kotatsu.parsers.model.MangaPage>? {
+        val mangaDir = File(defaultDownloadsDir, mangaId.toString())
+        if (!mangaDir.exists()) return null
+
+        // 1. Check extracted chapter directory (e.g., <mangaId>/<chapterId>/001.jpg)
+        val chapterDir = File(mangaDir, chapterId.toString())
+        if (chapterDir.exists() && chapterDir.isDirectory && File(chapterDir, ".complete").exists()) {
+            val imageFiles = chapterDir.listFiles()
+                ?.filter { it.isFile && it.extension.lowercase() in setOf("jpg", "jpeg", "png", "webp", "gif", "bmp") }
+                ?.sortedBy { it.name }
+                .orEmpty()
+            if (imageFiles.isNotEmpty()) {
+                return imageFiles.mapIndexed { index, file ->
+                    org.koitharu.kotatsu.parsers.model.MangaPage(
+                        id = (chapterId * 10_000L) + index,
+                        url = file.toURI().toString(),
+                        preview = null,
+                        source = source
+                    )
+                }
+            }
+        }
+        // 2. Check .cbz archive (matches either <chapterId>.cbz or <title>_<chapterId>.cbz)
+        val cbzFile = mangaDir.listFiles()?.firstOrNull {
+            it.isFile && (it.name.equals("$chapterId.cbz", ignoreCase = true) ||
+                    it.name.endsWith("_$chapterId.cbz", ignoreCase = true))
+        }
+        if (cbzFile != null) {
+
+            val extractDir = File(System.getProperty("java.io.tmpdir"), "kotatsu_cbz_${mangaId}_$chapterId").apply { mkdirs() }
+            val existing = extractDir.listFiles()?.filter { it.isFile }?.sortedBy { it.name }.orEmpty()
+            val filesToUse = if (existing.isNotEmpty()) {
+                existing
+            } else {
+                java.util.zip.ZipFile(cbzFile).use { zip ->
+                    zip.entries().asSequence()
+                        .filter { !it.isDirectory && it.name.substringAfterLast('.').lowercase() in setOf("jpg", "jpeg", "png", "webp", "gif") }
+                        .sortedBy { it.name }
+                        .forEachIndexed { idx, entry ->
+                            val ext = entry.name.substringAfterLast('.', "jpg")
+                            val out = File(extractDir, String.format("%04d.%s", idx, ext))
+                            zip.getInputStream(entry).use { input -> out.writeBytes(input.readBytes()) }
+                        }
+                }
+                extractDir.listFiles()?.filter { it.isFile }?.sortedBy { it.name }.orEmpty()
+            }
+            if (filesToUse.isNotEmpty()) {
+                return filesToUse.mapIndexed { index, file ->
+                    org.koitharu.kotatsu.parsers.model.MangaPage(
+                        id = (chapterId * 10_000L) + index,
+                        url = file.toURI().toString(),
+                        preview = null,
+                        source = source
+                    )
+                }
+            }
+        }
+
+        return null
+    }
+
+
     @OptIn(DirectParsersAccess::class)
     fun togglePause(mangaId: Long) {
         val current = _tasks.value[mangaId] ?: return
@@ -313,10 +399,17 @@ class ChapterDownloadManager(
                 .substringBefore('?')
                 .takeIf { it.length in 3..4 } ?: "jpg"
             val outFile = File(chapterDir, "%04d.%s".format(index + 1, ext))
-            val request = Request.Builder()
+
+
+            val request = okhttp3.Request.Builder()
                 .url(imageUrl)
                 .header("Referer", baseReferer)
+                .header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                )
                 .build()
+
             service.httpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     throw IllegalStateException("HTTP ${response.code}")

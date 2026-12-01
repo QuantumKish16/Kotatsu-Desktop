@@ -1,6 +1,7 @@
 package com.kishore.kotatsu
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
@@ -8,22 +9,28 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
 import okhttp3.Cookie
 import okhttp3.CookieJar
-import okhttp3.HttpUrl
 import okhttp3.Dns
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.dnsoverhttps.DnsOverHttps
 import org.koitharu.kotatsu.parsers.DirectParsersAccess
 import org.koitharu.kotatsu.parsers.MangaParser
 import org.koitharu.kotatsu.parsers.model.*
+import java.io.IOException
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.SocketAddress
+import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.milliseconds
 
-
-// Holds search results for a single source that had matches
 data class SourceSearchResult @OptIn(DirectParsersAccess::class) constructor(
     val source: MangaParserSource,
     val results: List<Manga>
@@ -31,16 +38,35 @@ data class SourceSearchResult @OptIn(DirectParsersAccess::class) constructor(
 
 class MangaService {
     private val context = DesktopMangaContext()
+
     @OptIn(DirectParsersAccess::class)
     private val parserCache = mutableMapOf<MangaParserSource, MangaParser>()
 
+    @Volatile
+    private var activeProxy: Proxy = Proxy.NO_PROXY
+
+    @Volatile
+    private var activeClearanceCookie: String = ""
+
+//    fun applyNetworkSettings(settings: AppSettings) {
+//        val proxy = if (settings.proxyEnabled && settings.proxyHost.isNotBlank() && settings.proxyPort > 0) {
+//            val type = if (settings.proxyType.equals("SOCKS", ignoreCase = true)) Proxy.Type.SOCKS else Proxy.Type.HTTP
+//            Proxy(type, InetSocketAddress(settings.proxyHost.trim(), settings.proxyPort))
+//        } else {
+//            Proxy.NO_PROXY
+//        }
+//        activeProxy = proxy
+//        activeClearanceCookie = settings.mangadexClearanceCookie.trim()
+//        context.activeProxy = proxy
+//        context.activeClearanceCookie = activeClearanceCookie
+//    }
 
 
     private val bootstrapClient = OkHttpClient.Builder().build()
 
     private val cloudflareDns = DnsOverHttps.Builder()
         .client(bootstrapClient)
-        .url("https://1.1.1".toHttpUrl()) // Must be 1.1.1.1 to match bootstrap IP!
+        .url("https://1.1.1".toHttpUrl())
         .bootstrapDnsHosts(
             InetAddress.getByName("1.1.1.1"),
             InetAddress.getByName("1.0.0.1")
@@ -48,17 +74,7 @@ class MangaService {
         .includeIPv6(false)
         .build()
 
-    // Smart hybrid DNS: uses Cloudflare DoH for MangaDex, and fast system DNS for everything else
-    private val smartDns = object : Dns {
-        override fun lookup(hostname: String): List<InetAddress> {
-            return if (hostname.contains("mangadex.org", ignoreCase = true)) {
-                runCatching { cloudflareDns.lookup(hostname) }
-                    .getOrElse { Dns.SYSTEM.lookup(hostname) }
-            } else {
-                Dns.SYSTEM.lookup(hostname)
-            }
-        }
-    }
+
 
 
     private val cookieJar = object : CookieJar {
@@ -80,33 +96,33 @@ class MangaService {
         }
     }
 
+    // Inside MangaService class / object:
     val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .dns(smartDns)
         .cookieJar(cookieJar)
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
         .addInterceptor { chain ->
             val original = chain.request()
-            val host = original.url.host
-            val builder = original.newBuilder()
-
-            // Always send a standard Chrome User-Agent so CDNs like planeptune.us don't return HTTP 403
-            if (original.header("User-Agent") == null || original.header("User-Agent")!!.startsWith("okhttp")) {
-                builder.header(
-                    "User-Agent",
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-                )
+            val req = if (original.header("User-Agent") == null) {
+                original.newBuilder()
+                    .header(
+                        "User-Agent",
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                    )
+                    .build()
+            } else {
+                original
             }
-
-            // MangaDex CDN & API require https://mangadex.org as Referer
-            if (host.contains("mangadex.org")) {
-                builder.header("Referer", "https://mangadex.org")
-            }
-            // Note: Do NOT override Referer for other CDNs because MangaPageImage already sets the exact parser base URL!
-
-            chain.proceed(builder.build())
+            chain.proceed(req)
         }
         .build()
+
+
+
+    fun applyNetworkSettings(settings: AppSettings) {
+        NetworkConfig.applySettings(settings)
+    }
 
 
     @OptIn(DirectParsersAccess::class)
@@ -135,6 +151,7 @@ class MangaService {
             nsfwKeywords.any { tagLower.contains(it) }
         }
     }
+
     @OptIn(DirectParsersAccess::class)
     fun getFilteredSources(
         language: String = "en",
@@ -194,11 +211,8 @@ class MangaService {
         } else {
             results
         }
-
     }
 
-    // Searches multiple sources in parallel (max 5 at a time, 8s timeout per source)
-    // and streams back ONLY sources that found at least 1 manga!
     @OptIn(DirectParsersAccess::class)
     fun searchAcrossSources(
         sourcesToSearch: List<MangaParserSource>,
@@ -212,7 +226,7 @@ class MangaService {
             launch(Dispatchers.IO) {
                 semaphore.withPermit {
                     try {
-                        val matches = withTimeoutOrNull(6_000L) {
+                        val matches = withTimeoutOrNull(6_000L.milliseconds) {
                             searchManga(
                                 source = source,
                                 query = query,
@@ -225,13 +239,12 @@ class MangaService {
                             send(SourceSearchResult(source = source, results = matches))
                         }
                     } catch (_: Exception) {
-                        // Skip dead/Cloudflare sites silently
+                        ensureActive()
                     }
                 }
             }
         }
     }
-
 
     @OptIn(DirectParsersAccess::class)
     suspend fun getMangaDetails(
@@ -241,7 +254,6 @@ class MangaService {
         getParser(source).getDetails(manga)
     }
 
-    // Step 1: Get the list of MangaPage objects for a clicked chapter
     @OptIn(DirectParsersAccess::class)
     suspend fun getChapterPages(
         source: MangaParserSource,
@@ -249,57 +261,70 @@ class MangaService {
     ): List<MangaPage> = withContext(Dispatchers.IO) {
         getParser(source).getPages(chapter)
     }
-
-
-    // Caches resolved direct image URLs so preloaded pages don't re-fetch HTML
-    private val resolvedPageUrlCache = ConcurrentHashMap<MangaPage, String>()
-
+    private val pageUrlCache = ConcurrentHashMap<String, String>()
     @OptIn(DirectParsersAccess::class)
-    suspend fun resolvePageImageUrl(
-        source: MangaParserSource,
-        page: MangaPage
-    ): String = withContext(Dispatchers.IO) {
-        // 1. Return immediately if we already resolved this page's URL
-        resolvedPageUrlCache[page]?.let { return@withContext it }
-
-        // 2. Otherwise fetch from the parser, save it in the cache, and return it
-        val resolved = getParser(source).getPageUrl(page)
-        resolvedPageUrlCache[page] = resolved
-        resolved
+    suspend fun resolvePageImageUrl(source: MangaParserSource, page: MangaPage): String {
+        val cacheKey = "${source.name}:${page.id}:${page.url}"
+        pageUrlCache[cacheKey]?.let { return it }
+        val parser = getParser(source)
+        val resolved = withContext(Dispatchers.IO) {
+            parser.getPageUrl(page)
+        }
+        if (resolved.isNotBlank()) {
+            pageUrlCache[cacheKey] = resolved
+        }
+        return resolved
     }
-
     data class MangaUpdateResult @OptIn(DirectParsersAccess::class) constructor(
         val savedManga: SavedManga,
         val freshDetails: Manga,
         val source: MangaParserSource
     )
-
     @OptIn(DirectParsersAccess::class)
     fun checkFavoritesForUpdates(
         favorites: List<SavedManga>
     ): Flow<MangaUpdateResult> = channelFlow {
         val semaphore = Semaphore(permits = 5)
-
         for (saved in favorites) {
             val source = runCatching { MangaParserSource.valueOf(saved.sourceName) }.getOrNull() ?: continue
             val stubManga = saved.toKotatsuManga() ?: continue
-
             launch(Dispatchers.IO) {
                 semaphore.withPermit {
                     try {
-                        val fresh = withTimeoutOrNull(10_000L) {
+                        val fresh = withTimeoutOrNull(10_000L.milliseconds) {
                             getMangaDetails(source, stubManga)
                         }
                         if (fresh != null) {
                             send(MangaUpdateResult(saved, fresh, source))
                         }
                     } catch (_: Exception) {
-                        // Skip temporarily unreachable sources during batch check
+                        ensureActive()
                     }
                 }
             }
         }
     }
-
-
+    @OptIn(DirectParsersAccess::class)
+    suspend fun testMangaDexConnection(): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val pingReq = Request.Builder()
+                .url("https://mangadex.org")
+                .build()
+            val statusCode = httpClient.newCall(pingReq).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    val snippet = resp.body?.string()?.take(180) ?: ""
+                    throw IllegalStateException("HTTP ${resp.code} (${resp.message}): $snippet")
+                }
+                resp.code
+            }
+            val results = searchManga(
+                source = MangaParserSource.MANGADEX,
+                query = "Naruto",
+                hideNsfw = true
+            )
+            "Connected (HTTP $statusCode)! MangaDex parser returned ${results.size} result(s)."
+        }.onFailure { err ->
+            FeedbackHelper.logError("MANGADEX", "Connection test failed", err)
+        }
+    }
 }

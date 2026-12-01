@@ -27,6 +27,7 @@ kotlin {
             api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.0")
             // Required runtime libraries used by MangaLoaderContext & parsers on Desktop JVM
             implementation("com.squareup.okhttp3:okhttp:4.12.0")
+            implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0")
             implementation("org.jsoup:jsoup:1.18.3")
             implementation("org.json:json:20240303")
             implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0")
