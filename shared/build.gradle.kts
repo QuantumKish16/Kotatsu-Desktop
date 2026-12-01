@@ -26,11 +26,11 @@ kotlin {
             api("com.github.Kotatsu-Redo:kotatsu-parsers-redo:master-SNAPSHOT")
             api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
             // Required runtime libraries used by MangaLoaderContext & parsers on Desktop JVM
-            implementation("com.squareup.okhttp3:okhttp:4.12.0")
-            implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0")
+            implementation("com.squareup.okhttp3:okhttp:5.5.1")
+            implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:5.5.1")
             implementation("org.jsoup:jsoup:1.24.1")
             implementation("org.json:json:20260814")
-            implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:4.12.0")
+            implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:5.5.1")
 
 
         }
