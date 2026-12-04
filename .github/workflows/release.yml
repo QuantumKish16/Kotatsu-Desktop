@@ -1,0 +1,59 @@
+name: Build & Release Multiplatform
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Windows MSI, Portable & JAR
+        run: ./gradlew :desktopApp:packageMsi :desktopApp:createDistributable :desktopApp:packageUberJarForCurrentOS
+
+      - name: Zip Portable Windows Build
+        shell: pwsh
+        run: Compress-Archive -Path "desktopApp/build/compose/binaries/main/app/*" -DestinationPath "KotatsuDesktop-Windows-Portable.zip"
+
+      - name: Upload Windows Artifacts
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            desktopApp/build/compose/binaries/main/msi/*.msi
+            KotatsuDesktop-Windows-Portable.zip
+            desktopApp/build/compose/jars/*.jar
+
+  build-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install Linux Packaging Tools
+        run: sudo apt-get update && sudo apt-get install -y rpm fakeroot binutils
+
+      - name: Build Linux DEB, RPM & JAR
+        run: ./gradlew :desktopApp:packageDeb :desktopApp:packageRpm :desktopApp:packageUberJarForCurrentOS
+
+      - name: Upload Linux Artifacts
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            desktopApp/build/compose/binaries/main/deb/*.deb
+            desktopApp/build/compose/binaries/main/rpm/*.rpm
+            desktopApp/build/compose/jars/*.jar
