@@ -20,7 +20,7 @@ A fast, modern, open-source desktop manga reader powered by **Compose Multiplatf
 
 ## Installation
 
-Download the latest release from the [**GitHub Releases**](https://github.com) page:
+Download the latest release from the [**GitHub Releases**](https://github.com/QuantumKish16/Kotatsu-Desktop/releases) page:
 
 ### Windows
 * **Installer (`.msi`):** Download `KotatsuDesktop-0.4.0.msi` and run the installer.
@@ -68,7 +68,7 @@ java -jar KotatsuDesktop-windows-x64-0.4.0.jar
 ## Building from Source
 1. Clone the repository:
    ```bash
-   git clone https://github.com
+   git clone https://github.com/QuantumKish16/Kotatsu-Desktop.git
    cd Kotatsu-Desktop
    ```
 2. Run the desktop app directly with Gradle (JDK 21 required):
