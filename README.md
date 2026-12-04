@@ -1,110 +1,85 @@
 # Kotatsu Desktop
 
-An unofficial desktop port of [Kotatsu-Redo](https://github.com/Kotatsu-Redo/Kotatsu-Redo) built with **Kotlin** and **Compose Multiplatform**, bringing fast multi-source manga discovery, library management, offline reading, and a customizable desktop reader to **Windows**.
+[![Release](https://shields.io)](https://github.com)
+[![Platform](https://shields.io)](https://github.com)
+[![Kotlin](https://shields.io)](https://jetbrains.com)
 
-![Version](https://shields.io)
-![Platform](https://shields.io)
-![Kotlin](https://shields.io)
-![Compose Multiplatform](https://shields.io)
-![Total Downloads](https://shields.io)
-
----
-## 📸 Screenshots
-
-| Library & Global Search | Desktop Manga Reader |
-| :---: | :---: |
-| ![Library and Search](desktopApp/screenshots/Browse.png) | ![Manga Reader](desktopApp/screenshots/Reader.png) |
-| **Offline Downloads** | **7-Category Settings Hub** |
-| ![Offline Downloads](desktopApp/screenshots/Downloads.png) | ![Settings Hub](desktopApp/screenshots/Settings.png) |
-
-## ✨ Features
-
-### 📚 Multi-Source Catalog & Global Search
-- **Hundreds of Manga Sources:** Browse and search across integrated `kotatsu-parsers-redo` sources with language filtering, sorting, and NSFW content controls.
-- **Concurrent Global Search:** Search across multiple enabled sources simultaneously with configurable concurrency limits.
-
-### 📖 Desktop-First Manga Reader
-- **Multiple Reading Modes:**
-  - **Standard (Single Page)** *(Default)*
-  - **Two-Page Spread** (ideal for double-page illustrations)
-  - **Webtoon / Vertical Scroll** (with adjustable page width)
-- **Per-Manga Reader Memory:** Remembers your reading mode, reading direction (LTR/RTL), and Webtoon page width individually per title—with a prompt to save changes for **This Manga Only** or **Globally (All Manga)**.
-- **Seamless Chapter Transitions:** Navigate effortlessly with arrow keys (`←` / `→`), `Spacebar`, or left/right page edge clicks—automatically advancing to the next or previous chapter at chapter boundaries.
-- **Borderless Fullscreen & Custom Title Bar:** Toggle borderless fullscreen anytime with `F11` (and exit with `Esc`).
-- **Chapter Details Inspector:** View chapter number, volume, scanlator/group, upload date, page progress, and online/offline status directly inside the reader.
-
-### 💾 True Offline Reading & Downloads
-- **Instant Offline Playback:** Downloaded chapters (both extracted image folders and `.cbz` archives) load directly from disk with zero network usage.
-- **Offline Library Badges:** Manga with saved chapters display a **Saved Offline** icon badge on covers and offline chapter counts across **Favorites** and **History**.
-- **Anti-403 CDN Downloader:** Includes source `Referer` and desktop `User-Agent` headers for reliable chapter downloads.
-
-### 🔔 Library Tracking, Notifications & Backup
-- **Favorites, History & Auto-Scroll:** Tracks reading progress per chapter and automatically scrolls to your last-read chapter when opening a manga.
-- **Background Update Checker:** Periodically checks Favorites for new chapters, showing `+N` cover badges, an in-app banner, and native Windows system tray notifications.
-- **7-Category Settings Hub:** Clean, organized settings for *Appearance & General*, *Reader & Display*, *Updates & Notifications*, *Downloads & Storage*, *Performance & Search*, *Backup & Data*, and *About*.
-- **Full JSON Backup & Restore:** Export and restore your entire library, reading history, and preferences.
+A fast, modern, open-source desktop manga reader powered by **Compose Multiplatform** and **`kotatsu-parsers-redo`**, bringing Kotatsu's extensive catalog of 1,000+ manga sources to **Windows** and **Linux**.
 
 ---
 
-## 🚀 Installation (Windows 10 / 11)
-
-Download the latest **`v0.3.0`** build from the [**Releases**](../../releases) page:
-
-### Option 1: Windows Installer (`.msi`) — *Recommended*
-1. Download **`KotatsuDesktop-0.3.0.msi`**.
-2. Double-click the installer *(if Windows SmartScreen appears, click **More info → Run anyway**)*.
-3. Launch **Kotatsu Desktop** from your Desktop shortcut or Start Menu.
-
-### Option 2: Portable Version (`.zip`) — *No Installation Required*
-1. Download **`KotatsuDesktop-0.3.0-Windows-Portable.zip`**.
-2. Extract the archive anywhere (e.g., Desktop, `D:\`, or a USB drive).
-3. Open the extracted folder and double-click **`KotatsuDesktop.exe`**.
-
-> **Note:** Both versions store your library, reading history, settings, and downloaded chapters in `%USERPROFILE%\.kotatsu-desktop`, so switching or upgrading never deletes your data.
+## Features
+* **1,000+ Manga Sources:** Global multi-source search, single-source browsing, pinned favorite sources, and content-type (**Manga, Comics, Manhwa, Manhua, NSFW**) & **Genre** filters.
+* **Built-in Desktop Reader:** Smooth vertical webtoon scroll, single-page, and double-page reading modes with zoom, keyboard navigation, and automatic progress tracking.
+* **Offline Downloads:** Download individual chapters or batch-download series into CBZ/folder archives for offline reading.
+* **External Tracker Sync:** Connect **AniList** or **MangaBaka** in **Settings → Tracking & Sync** to automatically update chapter progress and reading status.
+* **In-App Update Notifier & Chapter Alerts:** Automatic GitHub Release checks on startup and per-manga new chapter notifications via system tray alerts.
+* **Network & Proxy Controls:** Built-in DNS-over-HTTPS (`1.1.1.1`, `8.8.8.8`, AdGuard), `wsrv.nl` image optimization proxy, and custom HTTP/SOCKS proxy support.
 
 ---
 
-## ⌨️ Keyboard Shortcuts
+## Installation
 
-| Key | Action |
-| :--- | :--- |
-| `←` / `→` | Previous / Next page (or switch chapters at chapter boundaries) |
-| `Space` | Next page / chapter |
-| `F11` | Toggle borderless fullscreen |
-| `Esc` | Exit fullscreen or close active overlay |
+Download the latest release from the [**GitHub Releases**](https://github.com) page:
 
----
+### Windows
+* **Installer (`.msi`):** Download `KotatsuDesktop-0.4.0.msi` and run the installer.
+* **Portable (`.zip`):** Download `KotatsuDesktop-Windows-Portable.zip`, extract it anywhere, and launch `KotatsuDesktop.exe`.
 
-## 🛠️ Building from Source
+> **⚠️ Important — Windows Launch / SmartScreen & Runtime Notes:**
+> * **Windows SmartScreen ("Windows protected your PC"):** Because the installer is not signed with a paid EV code-signing certificate, Windows SmartScreen may block the first launch. Click **More info** → **Run anyway**.
+> * **App Fails to Start / Missing DLL or Runtime Error:** Make sure you extracted **all files** from `KotatsuDesktop-Windows-Portable.zip` (do not run `KotatsuDesktop.exe` directly from inside the ZIP archive without extracting), or install/repair the [**Microsoft Visual C++ Redistributable (x64)**](https://aka.ms).
+> * **Blank / Glitched Window on Older GPUs:** Launch from Command Prompt/PowerShell with software rendering enabled:
+>   ```powershell
+>   \$env:SKIKO_RENDER_API="SOFTWARE"; .\KotatsuDesktop.exe
+>   ```
 
-### Prerequisites
-- **JDK 21** (Azul Zulu or JetBrains Runtime recommended)
-- **Windows 10/11** (with WiX Toolset 3.x installed for `.msi` packaging)
+### Linux
+* **Debian / Ubuntu / Linux Mint (`.deb`):**
+  ```bash
+  sudo apt install ./kotatsu-desktop_0.4.0-1_amd64.deb
+  ```
+* **Fedora / RHEL / openSUSE (`.rpm`):**
+  ```bash
+  sudo dnf install ./kotatsu-desktop-0.4.0-1.x86_64.rpm
+  ```
 
-### Run & Package Commands
-```powershell
-# Run in development mode
-.\gradlew :desktopApp:run
+> **⚠️ Important — Linux Launch & GPU Rendering Troubleshooting:**
+> * **App Fails to Launch or Crashes Immediately:** Run `/opt/kotatsu-desktop/bin/KotatsuDesktop` from a terminal to view the exact error output.
+> * **Wayland / NVIDIA / Blank Window Issue:** Force X11 or software rendering if Skiko/OpenGL fails to initialize on Wayland or hybrid GPUs:
+>   ```bash
+>   SKIKO_RENDER_API=SOFTWARE /opt/kotatsu-desktop/bin/KotatsuDesktop
+>   ```
+> * **Missing `libfuse2` / Shared Libraries:** Ensure `libx11-6`, `libxext6`, `libxrender1`, `libxtst6`, `libxi6`, and `libgl1` are installed on minimal Linux distros.
 
-# Run release build
-.\gradlew :desktopApp:runRelease
-
-# Build Windows .msi installer (outputs to desktopApp/build/compose/binaries/main-release/msi/)
-.\gradlew :desktopApp:packageReleaseMsi
-
-# Build standalone portable app folder (outputs to desktopApp/build/compose/binaries/main-release/app/KotatsuDesktop/)
-.\gradlew :desktopApp:createReleaseDistributable
+### Cross-Platform Runnable JAR (Windows / Linux / macOS)
+Requires **Java 21+** installed on your system:
+```bash
+java -jar KotatsuDesktop-linux-x64-0.4.0.jar
+# or on Windows:
+java -jar KotatsuDesktop-windows-x64-0.4.0.jar
 ```
-> [!IMPORTANT]
-> **Upgrading from an older version (`v0.2.0` or earlier)?**
-> If the installed app shows **`Failed to launch JVM`**, delete the old installation folder (`C:\Program Files\Kotatsu Desktop` or `C:\Program Files\KotatsuDesktop`) and run the new `.msi` installer again. Your library, history, and downloads in `%USERPROFILE%\.kotatsu-desktop` will remain safe.
----
 
-## 🙏 Acknowledgments
-- Built on top of the open-source parser ecosystem from [Kotatsu-Redo](https://github.com/Kotatsu-Redo/Kotatsu-Redo).
-- Powered by [JetBrains Compose Multiplatform](https://jetbrains.com), [Coil 3](https://github.io), and [OkHttp](https://github.io).
+> **⚠️ Important — JAR Launch Error (`UnsupportedClassVersionError`):**
+> If you see `UnsupportedClassVersionError` or `java: command not found`, verify your Java version with `java -version` and install **JDK 21 or newer** (such as Eclipse Temurin 21 or Azul Zulu 21).
 
 ---
 
-## ⚠️ Disclaimer
-This is an unofficial community desktop port and is not affiliated with the original Kotatsu developers. This application does not host or distribute any manga content; all content is fetched directly from third-party sources configured by the user.
+## Building from Source
+1. Clone the repository:
+   ```bash
+   git clone https://github.com
+   cd Kotatsu-Desktop
+   ```
+2. Run the desktop app directly with Gradle (JDK 21 required):
+   ```bash
+   ./gradlew :desktopApp:run
+   ```
+3. Build native installers:
+   ```bash
+   # Windows MSI
+   ./gradlew :desktopApp:packageMsi
+
+   # Linux DEB & RPM
+   ./gradlew :desktopApp:packageDeb :desktopApp:packageRpm
+   ```
