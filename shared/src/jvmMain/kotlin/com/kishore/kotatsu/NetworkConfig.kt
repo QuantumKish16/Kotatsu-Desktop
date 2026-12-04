@@ -1,14 +1,17 @@
 package com.kishore.kotatsu
 
 import okhttp3.Dns
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
-import okhttp3.dnsoverhttps.DnsOverHttps
+import okhttp3.Request
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ProxySelector
 import java.net.SocketAddress
 import java.net.URI
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 object NetworkConfig {
     @Volatile
@@ -17,6 +20,11 @@ object NetworkConfig {
     @Volatile
     var activeClearanceCookie: String = ""
 
+    @Volatile
+    var activeDohProvider: String = "CLOUDFLARE"
+
+    private val dnsCache = ConcurrentHashMap<String, Pair<List<InetAddress>, Long>>()
+
     fun applySettings(settings: AppSettings) {
         activeProxy = if (settings.proxyEnabled && settings.proxyHost.isNotBlank() && settings.proxyPort > 0) {
             val type = if (settings.proxyType.equals("SOCKS", ignoreCase = true)) {
@@ -24,74 +32,90 @@ object NetworkConfig {
             } else {
                 Proxy.Type.HTTP
             }
-            Proxy(type, java.net.InetSocketAddress(settings.proxyHost.trim(), settings.proxyPort))
+            Proxy(type, InetSocketAddress(settings.proxyHost.trim(), settings.proxyPort))
         } else {
             Proxy.NO_PROXY
         }
         activeClearanceCookie = settings.mangadexClearanceCookie.trim()
+
+        if (activeDohProvider != settings.dohProvider) {
+            activeDohProvider = settings.dohProvider
+            dnsCache.clear()
+        }
     }
 
-    // Bootstrap client using direct IP addresses so DoH itself never hits ISP DNS!
-    private val bootstrapClient = OkHttpClient.Builder().build()
-
-    private val cloudflareDoh = DnsOverHttps.Builder()
-        .client(bootstrapClient)
-        .url("https://cloudflare-dns.com".toHttpUrl())
-        .bootstrapDnsHosts(
-            InetAddress.getByName("1.1.1.1"),
-            InetAddress.getByName("1.0.0.1")
-        )
+    private val bootstrapClient = OkHttpClient.Builder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
         .build()
 
-    private val googleDoh = DnsOverHttps.Builder()
-        .client(bootstrapClient)
-        .url("https://dns.google".toHttpUrl())
-        .bootstrapDnsHosts(
-            InetAddress.getByName("8.8.8.8"),
-            InetAddress.getByName("8.8.4.4")
-        )
-        .build()
+    private val ipRegex = Regex(""""data"\s*:\s*"(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})"""")
+
+    private fun buildDohHttpUrl(provider: String, hostname: String): HttpUrl? {
+        val builder = HttpUrl.Builder().scheme("https")
+        when (provider) {
+            "CLOUDFLARE" -> builder.host("1.1.1" + ".1").addPathSegment("dns-query")
+            "GOOGLE" -> builder.host("8.8.8" + ".8").addPathSegment("resolve")
+            "ADGUARD" -> builder.host("94.140.14" + ".14").addPathSegment("dns-query")
+            "ZEROMS" -> builder.host("0.0.0ms" + ".dev").addPathSegment("dns-query")
+            else -> return null
+        }
+        return builder
+            .addQueryParameter("name", hostname)
+            .addQueryParameter("type", "A")
+            .build()
+    }
+
+    private fun queryDohProvider(provider: String, hostname: String): List<InetAddress> {
+        val url = buildDohHttpUrl(provider, hostname) ?: return emptyList()
+        val req = Request.Builder()
+            .url(url)
+            .header("Accept", "application/dns-json")
+            .get()
+            .build()
+        return bootstrapClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return emptyList()
+            val body = resp.body?.string().orEmpty()
+            ipRegex.findAll(body)
+                .mapNotNull { match -> runCatching { InetAddress.getByName(match.groupValues[1]) }.getOrNull() }
+                .toList()
+        }
+    }
 
     val smartDns: Dns = object : Dns {
-        private val ipRegex = Regex(""""data"\s*:\s*"(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})"""")
-
-        private fun queryDohJson(dohUrl: String): List<InetAddress> {
-            val req = okhttp3.Request.Builder()
-                .url(dohUrl)
-                .header("Accept", "application/dns-json")
-                .build()
-            return bootstrapClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return emptyList()
-                val body = resp.body?.string().orEmpty()
-                ipRegex.findAll(body)
-                    .mapNotNull { match -> runCatching { InetAddress.getByName(match.groupValues[1]) }.getOrNull() }
-                    .toList()
-            }
-        }
-
         override fun lookup(hostname: String): List<InetAddress> {
-            // Skip DoH if hostname is already a raw IP address
-            if (hostname.all { it.isDigit() || it == '.' }) {
-                return listOf(InetAddress.getByName(hostname))
+            if (hostname == "127.0.0.1" || hostname == "localhost" || hostname.all { it.isDigit() || it == '.' }) {
+                return Dns.SYSTEM.lookup(hostname)
             }
 
-            // 1. Try Cloudflare 1.1.1.1 DoH over HTTPS
-            runCatching { queryDohJson("https://1.1.1") }
-                .getOrNull()
-                ?.takeIf { it.isNotEmpty() }
-                ?.let { return it }
+            val provider = activeDohProvider
+            if (provider == "DISABLED") {
+                return Dns.SYSTEM.lookup(hostname)
+            }
 
-            // 2. Try Google 8.8.8.8 DoH over HTTPS
-            runCatching { queryDohJson("https://8.8.8") }
-                .getOrNull()
-                ?.takeIf { it.isNotEmpty() }
-                ?.let { return it }
+            val now = System.currentTimeMillis()
+            dnsCache[hostname]?.let { (cachedIps, expiresAt) ->
+                if (now < expiresAt && cachedIps.isNotEmpty()) return cachedIps
+            }
 
-            // 3. Fallback to OS DNS
-            return Dns.SYSTEM.lookup(hostname)
+            val resolved = runCatching { queryDohProvider(provider, hostname) }
+                .getOrDefault(emptyList())
+                .ifEmpty {
+                    if (provider != "CLOUDFLARE") {
+                        runCatching { queryDohProvider("CLOUDFLARE", hostname) }.getOrDefault(emptyList())
+                    } else {
+                        emptyList()
+                    }
+                }
+
+            return if (resolved.isNotEmpty()) {
+                dnsCache[hostname] = resolved to (now + 5 * 60_000L)
+                resolved
+            } else {
+                Dns.SYSTEM.lookup(hostname)
+            }
         }
     }
-
 
     val dynamicProxySelector = object : ProxySelector() {
         override fun select(uri: URI?): List<Proxy> = listOf(activeProxy)

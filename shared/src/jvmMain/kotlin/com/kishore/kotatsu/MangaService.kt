@@ -48,18 +48,10 @@ class MangaService {
     @Volatile
     private var activeClearanceCookie: String = ""
 
-//    fun applyNetworkSettings(settings: AppSettings) {
-//        val proxy = if (settings.proxyEnabled && settings.proxyHost.isNotBlank() && settings.proxyPort > 0) {
-//            val type = if (settings.proxyType.equals("SOCKS", ignoreCase = true)) Proxy.Type.SOCKS else Proxy.Type.HTTP
-//            Proxy(type, InetSocketAddress(settings.proxyHost.trim(), settings.proxyPort))
-//        } else {
-//            Proxy.NO_PROXY
-//        }
-//        activeProxy = proxy
-//        activeClearanceCookie = settings.mangadexClearanceCookie.trim()
-//        context.activeProxy = proxy
-//        context.activeClearanceCookie = activeClearanceCookie
-//    }
+    @Volatile
+    private var activeDns: Dns = Dns.SYSTEM
+
+
 
 
     private val bootstrapClient = OkHttpClient.Builder().build()
@@ -99,30 +91,49 @@ class MangaService {
     // Inside MangaService class / object:
     val httpClient: OkHttpClient = OkHttpClient.Builder()
         .cookieJar(cookieJar)
+        .dns(NetworkConfig.smartDns)
+        .proxySelector(NetworkConfig.dynamicProxySelector)
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .writeTimeout(20, TimeUnit.SECONDS)
         .addInterceptor { chain ->
-            val original = chain.request()
-            val req = if (original.header("User-Agent") == null) {
-                original.newBuilder()
-                    .header(
-                        "User-Agent",
-                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-                    )
-                    .build()
-            } else {
-                original
+        val original = chain.request()
+        val isMangaDex = original.url.host.contains("mangadex", ignoreCase = true)
+        val builder = original.newBuilder()
+        if (isMangaDex) {
+            builder
+                .header("User-Agent", "Kotatsu/8.0 (Windows NT 10.0; Win64; x64)")
+                .header("Accept", "application/json, text/plain, */*")
+                .header("Referer", "https://mangadex" + ".org")
+                .header("Origin", "https://mangadex" + ".org")
+            val cf = NetworkConfig.activeClearanceCookie
+            if (cf.isNotBlank()) {
+                val cookieVal = if (cf.contains("=")) cf else "cf_clearance=$cf"
+                builder.header("Cookie", cookieVal)
             }
-            chain.proceed(req)
+        } else if (original.header("User-Agent") == null) {
+            builder.header(
+                "User-Agent",
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            )
         }
+        chain.proceed(builder.build())
+    }
         .build()
 
 
 
     fun applyNetworkSettings(settings: AppSettings) {
         NetworkConfig.applySettings(settings)
+        activeDns = when (settings.dohProvider) {
+            "CLOUDFLARE" -> DohDnsResolver("https://1.1.1" + ".1/dns-query")
+            "GOOGLE" -> DohDnsResolver("https://8.8.8" + ".8/resolve")
+            "ADGUARD" -> DohDnsResolver("https://94.140.14" + ".14/dns-query")
+            "ZEROMS" -> DohDnsResolver("https://0.0.0ms" + ".dev/dns-query")
+            else -> Dns.SYSTEM
+        }
     }
+
 
 
     @OptIn(DirectParsersAccess::class)
@@ -307,13 +318,28 @@ class MangaService {
     @OptIn(DirectParsersAccess::class)
     suspend fun testMangaDexConnection(): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val pingReq = Request.Builder()
-                .url("https://mangadex.org")
+            val apiPingUrl = HttpUrl.Builder()
+                .scheme("https")
+                .host("api.mangadex" + ".org")
+                .addPathSegment("ping")
                 .build()
-            val statusCode = httpClient.newCall(pingReq).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    val snippet = resp.body?.string()?.take(180) ?: ""
-                    throw IllegalStateException("HTTP ${resp.code} (${resp.message}): $snippet")
+            val apiPingReq = Request.Builder()
+                .url(apiPingUrl)
+                .header("Accept", "application/json")
+                .build()
+            val statusCode = httpClient.newCall(apiPingReq).execute().use { resp ->
+                val body = resp.body?.string().orEmpty().trimStart()
+                if (!resp.isSuccessful || body.startsWith("<")) {
+                    val plainText = body
+                        .replace(Regex("<style[^>]*>.*?</style>", RegexOption.DOT_MATCHES_ALL), "")
+                        .replace(Regex("<script[^>]*>.*?</script>", RegexOption.DOT_MATCHES_ALL), "")
+                        .replace(Regex("<[^>]+>"), " ")
+                        .replace(Regex("\\s+"), " ")
+                        .trim()
+                        .take(220)
+                    throw IllegalStateException(
+                        "HTTP ${resp.code} — HTML returned: $plainText"
+                    )
                 }
                 resp.code
             }
@@ -327,4 +353,94 @@ class MangaService {
             FeedbackHelper.logError("MANGADEX", "Connection test failed", err)
         }
     }
+
+    class DohDnsResolver(private val dohEndpoint: String) : okhttp3.Dns {
+        private val bootstrapClient = okhttp3.OkHttpClient.Builder()
+            .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+
+        private val cache = java.util.concurrent.ConcurrentHashMap<String, Pair<List<java.net.InetAddress>, Long>>()
+
+        override fun lookup(hostname: String): List<java.net.InetAddress> {
+            if (hostname == "127.0.0.1" || hostname == "localhost" || hostname.all { it.isDigit() || it == '.' }) {
+                return okhttp3.Dns.SYSTEM.lookup(hostname)
+            }
+            val now = System.currentTimeMillis()
+            cache[hostname]?.let { (addrs, expiresAt) ->
+                if (now < expiresAt && addrs.isNotEmpty()) return addrs
+            }
+
+            val resolved = runCatching {
+                val encoded = java.net.URLEncoder.encode(hostname, "UTF-8")
+                val url = "$dohEndpoint?name=$encoded&type=A"
+                val req = okhttp3.Request.Builder()
+                    .url(url)
+                    .header("Accept", "application/dns-json")
+                    .get()
+                    .build()
+                bootstrapClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) error("DoH HTTP ${resp.code}")
+                    val body = resp.body?.string().orEmpty()
+                    val regex = Regex("\"data\"\\s*:\\s*\"(\\d+\\.\\d+\\.\\d+\\.\\d+)\"")
+                    regex.findAll(body)
+                        .mapNotNull { m -> runCatching { java.net.InetAddress.getByName(m.groupValues[1]) }.getOrNull() }
+                        .toList()
+                }
+            }.getOrDefault(emptyList())
+
+            return if (resolved.isNotEmpty()) {
+                cache[hostname] = resolved to (now + 5 * 60_000L)
+                resolved
+            } else {
+                okhttp3.Dns.SYSTEM.lookup(hostname)
+            }
+        }
+    }
+
+    fun applyImageProxy(url: String, appSettings: AppSettings): String {
+        if (!url.startsWith("http", ignoreCase = true)) return url
+        return when (appSettings.imageProxyMode) {
+            "WSRV_NL" -> {
+                val builder = HttpUrl.Builder()
+                    .scheme("https")
+                    .host("wsrv" + ".nl")
+                    .addQueryParameter("url", url)
+                    .addQueryParameter("q", if (appSettings.dataSaverEnabled) "75" else "90")
+                if (appSettings.dataSaverEnabled) {
+                    builder.addQueryParameter("w", "1080")
+                }
+                builder.build().toString()
+            }
+            "CUSTOM" -> {
+                val base = appSettings.customImageProxyUrl.trim().trimEnd('/')
+                if (base.isBlank()) url
+                else {
+                    val encoded = java.net.URLEncoder.encode(url, "UTF-8")
+                    "$base/?url=$encoded"
+                }
+            }
+            else -> url
+        }
+    }
+
+    suspend fun testDohResolution(provider: String, testHost: String = "api.mangadex.org"): Result<String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val resolver: Dns = when (provider) {
+                    "CLOUDFLARE" -> DohDnsResolver("https://1.1.1" + ".1/dns-query")
+                    "GOOGLE" -> DohDnsResolver("https://8.8.8" + ".8/resolve")
+                    "ADGUARD" -> DohDnsResolver("https://94.140.14" + ".14/dns-query")
+                    "ZEROMS" -> DohDnsResolver("https://0.0.0ms" + ".dev/dns-query")
+                    else -> Dns.SYSTEM
+                }
+                val start = System.currentTimeMillis()
+                val ips = resolver.lookup(testHost)
+                val elapsed = System.currentTimeMillis() - start
+                if (ips.isEmpty()) error("No IP returned for $testHost")
+                "Resolved $testHost → ${ips.joinToString { it.hostAddress }} (${elapsed}ms)"
+            }
+        }
+
+
 }

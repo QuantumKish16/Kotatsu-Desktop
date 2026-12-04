@@ -8,6 +8,7 @@ object DesktopNotifier {
     private var trayIcon: TrayIcon? = null
 
     fun notifyNewChapters(title: String, message: String) {
+
         runCatching {
             if (!SystemTray.isSupported()) return
             val tray = SystemTray.getSystemTray()
@@ -24,6 +25,10 @@ object DesktopNotifier {
                 }.also { trayIcon = it }
             }
             icon.displayMessage(title, message, TrayIcon.MessageType.INFO)
+
         }
+
     }
+
+
 }

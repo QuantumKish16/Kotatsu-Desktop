@@ -39,6 +39,8 @@ data class SavedManga(
     val addedAt: Long = System.currentTimeMillis(),
     val newChaptersCount: Int = 0,
     val lastCheckedChapterCount: Int = 0,
+    val notifyOnUpdates: Boolean = true,
+    val categoryIds: Set<String> = emptySet()
 
 )
  {
@@ -80,6 +82,7 @@ data class SavedManga(
                 authors = manga.authors,
                 stateName = manga.state?.name,
                 sourceName = source.name
+
             )
         }
     }
@@ -188,8 +191,30 @@ data class AppSettings(
     val autoCheckUpdatesEnabled: Boolean = true,
     val updateCheckIntervalHours: Int = 6,
     val notifyOnNewChapters: Boolean = true,
-    val lastAutoUpdateCheckMillis: Long = 0L
-
+    val lastAutoUpdateCheckMillis: Long = 0L,
+    val checkAppUpdatesOnStartup: Boolean = true,
+    val skippedAppVersion: String = "",
+    val anilistAccessToken: String = "",
+    val mangabakaAccessToken: String = "",
+    val mangabakaRefreshToken: String = "",
+    val mangabakaExpiresAt: Long = 0L,
+    // Periodic Backup
+    val periodicBackupEnabled: Boolean = true,
+    val periodicBackupIntervalHours: Int = 24,
+    val periodicBackupKeepCount: Int = 5,
+    val lastPeriodicBackupMillis: Long = 0L,
+    // Smart Preload, Data Saver & 32-bit Color Mode
+    val dataSaverEnabled: Boolean = false,
+    val trueColor32Bit: Boolean = true, // true = ARGB_8888 (32-bit), false = RGB_565 (16-bit memory saver)
+    val reduceOffscreenQuality: Boolean = true,
+    // Sources Management
+    val enableAllSources: Boolean = true,
+    val disabledSourceNames: Set<String> = emptySet(),
+    val lastParserCheckMillis: Long = 0L,
+    val installedParserVersion: String = "bundled",
+    val dohProvider: String = "CLOUDFLARE", // DISABLED, CLOUDFLARE, GOOGLE, ADGUARD, ZEROMS
+    val imageProxyMode: String = "DISABLED", // DISABLED, WSRV_NL, CUSTOM
+    val customImageProxyUrl: String = "",
 )
 
 
@@ -202,6 +227,17 @@ data class PerMangaReaderSettings(
 )
 
 @Serializable
+data class TrackedMangaBinding(
+    val trackerId: String,        // "ANILIST" or "MANGABAKA"
+    val remoteSeriesId: String,   // AniList mediaId or MangaBaka seriesId
+    val remoteTitle: String,
+    val remoteUrl: String = "",
+    val lastSyncedChapter: Int = 0,
+    val totalRemoteChapters: Int? = null,
+    val status: String = "CURRENT" // CURRENT, COMPLETED, PLANNING, PAUSED, DROPPED
+)
+
+@Serializable
 data class KotatsuBackupData(
     val version: Int = 1,
     val exportedAt: Long = System.currentTimeMillis(),
@@ -209,7 +245,16 @@ data class KotatsuBackupData(
     val favorites: List<SavedManga> = emptyList(),
     val history: List<ReadingHistoryEntry> = emptyList(),
     val cachedDetails: Map<Long, CachedMangaDetails> = emptyMap(),
-    val perMangaReaderSettings: Map<Long, PerMangaReaderSettings> = emptyMap()
+    val perMangaReaderSettings: Map<Long, PerMangaReaderSettings> = emptyMap(),
+    val trackedManga: Map<Long, List<TrackedMangaBinding>> = emptyMap(),
+    val categories: List<FavoriteCategory> = emptyList(),
+)
+
+@Serializable
+data class FavoriteCategory(
+    val id: String,
+    val name: String,
+    val order: Int = 0
 )
 
 
@@ -286,6 +331,8 @@ class UserDataStore {
         return !exists
     }
 
+
+
     @OptIn(DirectParsersAccess::class)
     fun recordReadingProgress(
         manga: Manga,
@@ -308,6 +355,7 @@ class UserDataStore {
         currentData = currentData.copy(history = listOf(newEntry) + otherEntries)
         saveToDisk()
     }
+
 
 
 
@@ -571,7 +619,214 @@ class UserDataStore {
         clearNewChaptersBadge(mangaId)
     }
 
+    fun toggleFavoriteNotify(mangaId: Long): Boolean {
+        var updatedState = true
+        currentData = currentData.copy(
+            favorites = currentData.favorites.map { fav ->
+                if (fav.id == mangaId) {
+                    updatedState = !fav.notifyOnUpdates
+                    fav.copy(notifyOnUpdates = updatedState)
+                } else fav
+            }
+        )
+        saveToDisk()
+        return updatedState
+    }
 
+    fun isNotifyEnabled(mangaId: Long): Boolean =
+        currentData.favorites.find { it.id == mangaId }?.notifyOnUpdates == true
+
+    fun toggleHistoryNotify(entry: ReadingHistoryEntry): Boolean {
+        val existingFav = currentData.favorites.find { it.id == entry.manga.id }
+        return if (existingFav != null) {
+            toggleFavoriteNotify(entry.manga.id)
+        } else {
+            val newFav = entry.manga.copy(
+                addedAt = System.currentTimeMillis(),
+                notifyOnUpdates = true
+            )
+            currentData = currentData.copy(favorites = listOf(newFav) + currentData.favorites)
+            saveToDisk()
+            true
+        }
+    }
+
+    fun getTrackedBindings(mangaId: Long): List<TrackedMangaBinding> =
+        currentData.trackedManga[mangaId].orEmpty()
+
+    fun saveTrackedBinding(mangaId: Long, binding: TrackedMangaBinding) {
+        val existing = currentData.trackedManga[mangaId].orEmpty()
+            .filterNot { it.trackerId == binding.trackerId }
+        currentData = currentData.copy(
+            trackedManga = currentData.trackedManga + (mangaId to (existing + binding))
+        )
+        saveToDisk()
+    }
+
+    fun removeTrackedBinding(mangaId: Long, trackerId: String) {
+        val updated = currentData.trackedManga[mangaId].orEmpty()
+            .filterNot { it.trackerId == trackerId }
+        currentData = currentData.copy(
+            trackedManga = if (updated.isEmpty()) currentData.trackedManga - mangaId
+            else currentData.trackedManga + (mangaId to updated)
+        )
+        saveToDisk()
+    }
+
+    @OptIn(DirectParsersAccess::class)
+    fun applyRemoteProgress(
+        manga: Manga,
+        source: MangaParserSource,
+        chapters: List<MangaChapter>,
+        remoteChapterNumber: Int
+    ): Int {
+        if (remoteChapterNumber <= 0 || chapters.isEmpty()) return 0
+
+        val matchingChapters = chapters.filter { ch ->
+            val num = if (ch.number > 0f) ch.number
+            else Regex("(\\d+(?:\\.\\d+)?)").find(ch.title.orEmpty())?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
+            num > 0f && num <= remoteChapterNumber.toFloat()
+        }
+        if (matchingChapters.isEmpty()) return 0
+
+        val latestReached = matchingChapters.maxByOrNull { ch ->
+            if (ch.number > 0f) ch.number
+            else Regex("(\\d+(?:\\.\\d+)?)").find(ch.title.orEmpty())?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
+        } ?: return 0
+
+        val existing = getHistoryForManga(manga.id)
+        val combinedReadIds = (existing?.readChapterIds ?: emptySet()) + matchingChapters.map { it.id }
+
+        val updatedEntry = ReadingHistoryEntry(
+            manga = existing?.manga ?: SavedManga.fromKotatsuManga(manga, source),
+            lastChapterId = latestReached.id,
+            lastChapterTitle = latestReached.title ?: "Chapter ${latestReached.number}",
+            lastChapterNumber = latestReached.number,
+            lastPageIndex = if (existing?.lastChapterId == latestReached.id) existing.lastPageIndex else 0,
+            readChapterIds = combinedReadIds,
+            updatedAt = System.currentTimeMillis()
+        )
+
+        val otherEntries = currentData.history.filterNot { it.manga.id == manga.id }
+        currentData = currentData.copy(history = listOf(updatedEntry) + otherEntries)
+        saveToDisk()
+        return matchingChapters.size
+    }
+
+    // --- CUSTOM FAVORITES CATEGORIES ---
+
+    fun getCategories(): List<FavoriteCategory> = currentData.categories.sortedBy { it.order }
+
+    fun createCategory(name: String): FavoriteCategory? {
+        val clean = name.trim()
+        if (clean.isBlank()) return null
+        val newCat = FavoriteCategory(
+            id = "cat_${System.currentTimeMillis()}",
+            name = clean,
+            order = currentData.categories.size
+        )
+        currentData = currentData.copy(categories = currentData.categories + newCat)
+        saveToDisk()
+        return newCat
+    }
+
+    fun deleteCategory(categoryId: String) {
+        currentData = currentData.copy(
+            categories = currentData.categories.filterNot { it.id == categoryId },
+            favorites = currentData.favorites.map { fav ->
+                fav.copy(categoryIds = fav.categoryIds - categoryId)
+            }
+        )
+        saveToDisk()
+    }
+
+    fun setFavoriteCategories(mangaId: Long, categoryIds: Set<String>) {
+        currentData = currentData.copy(
+            favorites = currentData.favorites.map { fav ->
+                if (fav.id == mangaId) fav.copy(categoryIds = categoryIds) else fav
+            }
+        )
+        saveToDisk()
+    }
+
+    // --- PERIODIC AUTOMATIC BACKUP WITH ROTATION ---
+
+    fun getPeriodicBackupDir(): File = File(appDir, "backups").apply { mkdirs() }
+
+    fun runPeriodicBackupIfDue(settings: AppSettings, onSettingsUpdated: (AppSettings) -> Unit): File? {
+        if (!settings.periodicBackupEnabled) return null
+        val intervalMs = settings.periodicBackupIntervalHours.coerceAtLeast(1) * 3_600_000L
+        val now = System.currentTimeMillis()
+        if (now - settings.lastPeriodicBackupMillis < intervalMs) return null
+
+        return createRollingBackup(keepCount = settings.periodicBackupKeepCount).also {
+            onSettingsUpdated(settings.copy(lastPeriodicBackupMillis = now))
+        }
+    }
+
+    fun createRollingBackup(keepCount: Int = 5): File {
+        val backupDir = getPeriodicBackupDir()
+        val stamp = java.time.LocalDateTime.now()
+            .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss"))
+        val target = File(backupDir, "kotatsu_auto_$stamp.json")
+        exportBackupTo(target)
+
+        // Prune oldest rolling backups beyond keepCount
+        val allBackups = backupDir.listFiles { f -> f.isFile && f.name.startsWith("kotatsu_auto_") }
+            ?.sortedByDescending { it.lastModified() }
+            .orEmpty()
+        allBackups.drop(keepCount.coerceAtLeast(1)).forEach { runCatching { it.delete() } }
+        return target
+    }
+
+    @OptIn(DirectParsersAccess::class)
+    fun migrateMangaSource(
+        oldMangaId: Long,
+        newManga: Manga,
+        newSource: MangaParserSource
+    ) {
+        val newSaved = SavedManga.fromKotatsuManga(newManga, newSource)
+
+        // 1. Migrate Favorite entry (preserving categories, addedAt, and notification flag)
+        val oldFav = currentData.favorites.find { it.id == oldMangaId }
+        val updatedFavorites = if (oldFav != null) {
+            val migratedFav = newSaved.copy(
+                addedAt = oldFav.addedAt,
+                notifyOnUpdates = oldFav.notifyOnUpdates,
+                categoryIds = oldFav.categoryIds
+            )
+            listOf(migratedFav) + currentData.favorites.filterNot { it.id == oldMangaId || it.id == newManga.id }
+        } else {
+            currentData.favorites
+        }
+
+        // 2. Migrate Reading History entry (preserving last chapter number & page)
+        val oldHist = currentData.history.find { it.manga.id == oldMangaId }
+        val updatedHistory = if (oldHist != null) {
+            val migratedHist = oldHist.copy(
+                manga = newSaved,
+                updatedAt = System.currentTimeMillis()
+            )
+            listOf(migratedHist) + currentData.history.filterNot { it.manga.id == oldMangaId || it.manga.id == newManga.id }
+        } else {
+            currentData.history
+        }
+
+        // 3. Migrate Tracker Bindings (AniList / MangaBaka)
+        val oldTrackers = currentData.trackedManga[oldMangaId]
+        val updatedTrackers = if (!oldTrackers.isNullOrEmpty()) {
+            (currentData.trackedManga - oldMangaId) + (newManga.id to oldTrackers)
+        } else {
+            currentData.trackedManga
+        }
+
+        currentData = currentData.copy(
+            favorites = updatedFavorites,
+            history = updatedHistory,
+            trackedManga = updatedTrackers
+        )
+        saveToDisk()
+    }
 
 
 

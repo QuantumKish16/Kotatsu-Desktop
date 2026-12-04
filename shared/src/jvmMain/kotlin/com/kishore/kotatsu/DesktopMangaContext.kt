@@ -3,10 +3,8 @@ package com.kishore.kotatsu
 import okhttp3.Cookie
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Response
-import okhttp3.dnsoverhttps.DnsOverHttps
 import org.koitharu.kotatsu.parsers.DirectParsersAccess
 import org.koitharu.kotatsu.parsers.InternalParsersApi
 import org.koitharu.kotatsu.parsers.MangaLoaderContext
@@ -17,7 +15,7 @@ import org.koitharu.kotatsu.parsers.config.MangaSourceConfig
 import org.koitharu.kotatsu.parsers.core.ParsersBundleImpl
 import org.koitharu.kotatsu.parsers.model.MangaSource
 import org.koitharu.kotatsu.parsers.model.ParserMangaSource
-import java.net.InetAddress
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 class DesktopMangaContext : MangaLoaderContext() {
@@ -38,53 +36,62 @@ class DesktopMangaContext : MangaLoaderContext() {
         }
     }
 
-    // 2. Bootstrap client + DNS-over-HTTPS (Cloudflare 1.1.1.1) to bypass ISP DNS blocks
-    private val bootstrapClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .build()
-
-//    private val cloudflareDns = DnsOverHttps.Builder()
-//        .client(bootstrapClient)
-//        .url("https://1.1.1".toHttpUrl())
-////        .url("https://cloudflare-dns.com".toHttpUrl())
-//        .bootstrapDnsHosts(
-//            InetAddress.getByName("1.1.1.1"),
-//            InetAddress.getByName("1.0.0.1")
-//        )
-//        .build()
-
-
-
-    // 3. Main OkHttpClient using DoH + desktop User-Agent
-    override val httpClient: OkHttpClient = bootstrapClient.newBuilder()
-        
+    // 2. Main OkHttpClient wired to NetworkConfig.smartDns (DoH) & dynamicProxySelector
+    override val httpClient: OkHttpClient = OkHttpClient.Builder()
         .cookieJar(cookieJar)
+        .dns(NetworkConfig.smartDns)
+        .proxySelector(NetworkConfig.dynamicProxySelector)
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .addInterceptor { chain ->
-            val request = chain.request().newBuilder()
+        val original = chain.request()
+        val isMangaDex = original.url.host.contains("mangadex", ignoreCase = true)
+        val builder = original.newBuilder()
+
+        if (isMangaDex) {
+            builder
+                .header("User-Agent", "Kotatsu/8.0 (Windows NT 10.0; Win64; x64)")
+                .header("Accept", "application/json, text/plain, */*")
+                .header("Referer", "https://mangadex.org")
+                .header("Origin", "https://mangadex.org")
+            val cf = NetworkConfig.activeClearanceCookie
+            if (cf.isNotBlank()) {
+                val cookieVal = if (cf.contains("=")) cf else "cf_clearance=$cf"
+                builder.header("Cookie", cookieVal)
+            }
+        } else {
+            builder
                 .header("User-Agent", defaultUserAgent)
                 .header("Accept", "application/json, text/html;q=0.9, */*;q=0.8")
-                .build()
-            chain.proceed(request)
         }
+
+        val response = chain.proceed(builder.build())
+        if (isMangaDex) {
+            val peek = response.peekBody(512).string().trimStart()
+            if (peek.startsWith("<")) {
+                throw IOException(
+                    "MangaDex returned HTML [HTTP ${response.code}] — Browser verification active."
+                )
+            }
+        }
+        response
+    }
         .build()
 
-    // 4. The bundle containing all built-in Kotatsu manga parsers
+    // 3. The bundle containing all built-in Kotatsu manga parsers
     @OptIn(InternalParsersApi::class, DirectParsersAccess::class)
     override val parsers: ParsersBundle = ParsersBundleImpl
 
     override fun getDefaultUserAgent(): String = defaultUserAgent
 
-    // 5. Default configuration provider for each manga source
+    // 4. Default configuration provider for each manga source
     override fun getConfig(source: MangaSource): MangaSourceConfig {
         return object : MangaSourceConfig {
             override fun <T> get(key: ConfigKey<T>): T = key.defaultValue
         }
     }
 
-    // 6. JavaScript evaluation stubs
+    // 5. JavaScript evaluation stubs
     override suspend fun evaluateJs(script: String): String? = null
 
     override suspend fun evaluateJs(
@@ -93,7 +100,7 @@ class DesktopMangaContext : MangaLoaderContext() {
         timeout: Long
     ): String? = null
 
-    // 7. Image unscrambling stubs
+    // 6. Image unscrambling stubs
     override fun redrawImageResponse(
         response: Response,
         redraw: (image: Bitmap) -> Bitmap

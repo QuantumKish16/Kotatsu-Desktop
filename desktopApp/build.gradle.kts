@@ -31,11 +31,13 @@ compose.desktop {
 
         nativeDistributions {
             targetFormats(
-                org.jetbrains.compose.desktop.application.dsl.TargetFormat.Msi,
-                org.jetbrains.compose.desktop.application.dsl.TargetFormat.Exe
+                TargetFormat.Msi,
+                TargetFormat.Exe,
+                TargetFormat.Deb,
+                TargetFormat.Rpm
             )
             packageName = "KotatsuDesktop"
-            packageVersion = "0.3.0"
+            packageVersion = "0.4.0"
 
             modules(
                 "java.base",
@@ -58,6 +60,14 @@ compose.desktop {
                 shortcut = true
                 menu = true
                 upgradeUuid = "8f4b2c91-3e7a-4d19-9b62-1a5c8e0f4d23"
+            }
+
+            linux {
+                iconFile.set(project.file("src/main/resources/app_icon.png"))
+                packageName = "kotatsu-desktop"
+                debMaintainer = "QuantumKish16"
+                menuGroup = "Utility"
+                appCategory = "Graphics"
             }
         }
     }

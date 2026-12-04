@@ -224,6 +224,43 @@ private fun formatHistoryDateHeader(timestampMillis: Long): String {
     }
 }
 
+private fun openUrlCrossPlatform(url: String) {
+    runCatching {
+        if (java.awt.Desktop.isDesktopSupported() &&
+            java.awt.Desktop.getDesktop().isSupported(java.awt.Desktop.Action.BROWSE)
+        ) {
+            java.awt.Desktop.getDesktop().browse(java.net.URI(url))
+        } else {
+            val os = System.getProperty("os.name").lowercase()
+            val cmd = when {
+                os.contains("mac") -> listOf("open", url)
+                os.contains("win") -> listOf("rundll32", "url.dll,FileProtocolHandler", url)
+                else -> listOf("xdg-open", url)
+            }
+            ProcessBuilder(cmd).start()
+        }
+    }
+}
+
+private fun openFolderCrossPlatform(dir: File) {
+    runCatching {
+        dir.mkdirs()
+        if (java.awt.Desktop.isDesktopSupported() &&
+            java.awt.Desktop.getDesktop().isSupported(java.awt.Desktop.Action.OPEN)
+        ) {
+            java.awt.Desktop.getDesktop().open(dir)
+        } else {
+            val os = System.getProperty("os.name").lowercase()
+            val cmd = when {
+                os.contains("mac") -> listOf("open", dir.absolutePath)
+                os.contains("win") -> listOf("explorer", dir.absolutePath)
+                else -> listOf("xdg-open", dir.absolutePath)
+            }
+            ProcessBuilder(cmd).start()
+        }
+    }
+}
+
 @Composable
 fun MangaCoverWithBadge(
     coverUrl: String?,
@@ -413,6 +450,47 @@ fun main() = application {
             }
         }
     ) {
+        var availableAppUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
+        var showAppUpdateDialog by remember { mutableStateOf(false) }
+
+        LaunchedEffect(Unit) {
+            if (appSettings.checkAppUpdatesOnStartup) {
+                val update = AppUpdateChecker.checkForUpdate().getOrNull()
+                if (update != null && update.versionTag != appSettings.skippedAppVersion) {
+                    availableAppUpdate = update
+                    DesktopNotifier.notifyNewChapters(
+                        title = "Kotatsu Desktop Update Available",
+                        message = "${update.title} (${update.versionTag}) is ready to download!"
+                    )
+                }
+            }
+        }
+
+
+        DisposableEffect(isBorderlessFullscreen) {
+            val dispatcher = java.awt.KeyEventDispatcher { e ->
+                if (e.id == java.awt.event.KeyEvent.KEY_PRESSED) {
+                    when (e.keyCode) {
+                        java.awt.event.KeyEvent.VK_F11 -> {
+                            toggleBorderlessFullscreen()
+                            true
+                        }
+                        java.awt.event.KeyEvent.VK_ESCAPE -> {
+                            if (isBorderlessFullscreen) {
+                                windowState.placement = WindowPlacement.Floating
+                                true
+                            } else false
+                        }
+                        else -> false
+                    }
+                } else false
+            }
+            val manager = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager()
+            manager.addKeyEventDispatcher(dispatcher)
+            onDispose { manager.removeKeyEventDispatcher(dispatcher) }
+        }
+
+
         val rootFocusRequester = remember { FocusRequester() }
         LaunchedEffect(isBorderlessFullscreen) {
             runCatching { rootFocusRequester.requestFocus() }
@@ -483,6 +561,47 @@ fun main() = application {
                         }
                     }
 
+                    availableAppUpdate?.let { update ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(Icons.Rounded.SystemUpdateAlt, contentDescription = null)
+                                Text(
+                                    text = "New update available: ${update.title} (${update.versionTag})",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = { showAppUpdateDialog = true }) {
+                                    Text("What's New")
+                                }
+                                Button(
+                                    onClick = {
+                                        val targetUrl = AppUpdateChecker.getBestDownloadUrl(update)
+                                        openUrlCrossPlatform(targetUrl)
+                                    }
+                                ) {
+                                    Text("Download")
+                                }
+                                IconButton(
+                                    onClick = { availableAppUpdate = null },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Dismiss", modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         KotatsuApp(
                             userStore = userStore,
@@ -496,10 +615,71 @@ fun main() = application {
                         )
                     }
                 }
+                if (showAppUpdateDialog && availableAppUpdate != null) {
+                    val update = availableAppUpdate!!
+                    AlertDialog(
+                        onDismissRequest = { showAppUpdateDialog = false },
+                        title = {
+                            Column {
+                                Text(update.title, style = MaterialTheme.typography.titleLarge)
+                                Text(
+                                    text = "Current: v${AppUpdateChecker.CURRENT_VERSION} → Latest: ${update.versionTag}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        },
+                        text = {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 360.dp)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = update.changelog.ifBlank { "Bug fixes and performance improvements." },
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    val targetUrl = AppUpdateChecker.getBestDownloadUrl(update)
+                                    openUrlCrossPlatform(targetUrl)
+                                    showAppUpdateDialog = false
+                                }
+                            ) {
+                                Text(if (update.msiDownloadUrl != null) "Download Installer (.msi)" else "Open Release Page")
+                            }
+                        },
+                        dismissButton = {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(
+                                    onClick = {
+                                        val updated = appSettings.copy(skippedAppVersion = update.versionTag)
+                                        userStore.updateSettings(updated)
+                                        appSettings = updated
+                                        availableAppUpdate = null
+                                        showAppUpdateDialog = false
+                                    }
+                                ) {
+                                    Text("Skip Version")
+                                }
+                                TextButton(onClick = { showAppUpdateDialog = false }) {
+                                    Text("Later")
+                                }
+                            }
+                        }
+                    )
+                }
+
+                }
             }
         }
     }
-}
+
 
 @OptIn(DirectParsersAccess::class)
 @Composable
@@ -516,7 +696,8 @@ fun KotatsuApp(
         appSettings.proxyType,
         appSettings.proxyHost,
         appSettings.proxyPort,
-        appSettings.mangadexClearanceCookie
+        appSettings.mangadexClearanceCookie,
+        appSettings.dohProvider
     ) {
         service.applyNetworkSettings(appSettings)
     }
@@ -552,7 +733,7 @@ fun KotatsuApp(
     var menuExpanded by remember { mutableStateOf(false) }
 
     // Global top search bar state
-    var globalSearchQuery by remember { mutableStateOf("Naruto") }
+    var globalSearchQuery by remember { mutableStateOf("") }
     var searchExecutionTick by remember { mutableStateOf(0) }
 
     fun refreshUserData() {
@@ -567,7 +748,8 @@ fun KotatsuApp(
         appSettings.updateCheckIntervalHours,
         favoritesList.size
     ) {
-        if (!appSettings.autoCheckUpdatesEnabled || favoritesList.isEmpty()) return@LaunchedEffect
+        val watchedFavorites = favoritesList.filter { it.notifyOnUpdates }
+        if (!appSettings.autoCheckUpdatesEnabled || watchedFavorites.isEmpty()) return@LaunchedEffect
 
         val intervalMillis = appSettings.updateCheckIntervalHours.coerceAtLeast(1) * 3_600_000L
         while (true) {
@@ -576,7 +758,7 @@ fun KotatsuApp(
                 val updatedTitles = mutableListOf<String>()
                 var totalNewChapters = 0
 
-                service.checkFavoritesForUpdates(favoritesList).collect { result ->
+                service.checkFavoritesForUpdates(watchedFavorites).collect { result ->
                     val freshChapters = result.freshDetails.chapters.orEmpty()
                     val latestCount = freshChapters.size
                     val newlyDetected = userStore.updateCachedDetails(
@@ -625,6 +807,27 @@ fun KotatsuApp(
             delay((15 * 60_000L).milliseconds)
         }
     }
+
+    LaunchedEffect(Unit) {
+        userStore.runPeriodicBackupIfDue(appSettings) { updated ->
+            onSettingsChanged(updated)
+        }
+        val now = System.currentTimeMillis()
+        if (now - appSettings.lastParserCheckMillis >= 24 * 3_600_000L) {
+            ParserAutoUpdater.checkAndDownloadParserUpdate(appSettings.installedParserVersion)
+                .onSuccess { res ->
+                    onSettingsChanged(
+                        appSettings.copy(
+                            lastParserCheckMillis = now,
+                            installedParserVersion = res.latestVersion
+                        )
+                    )
+                    if (res.updated) updateBannerText = res.message
+                }
+        }
+    }
+
+
 
 
     var lockedSource by remember { mutableStateOf<MangaParserSource?>(null) }
@@ -679,14 +882,27 @@ fun KotatsuApp(
                 source = currentPair.second,
                 service = service,
                 userStore = userStore,
+                appSettings = appSettings,
+                onSettingsChanged = onSettingsChanged,
                 downloadManager = downloadManager,
                 onFavoriteToggled = { refreshUserData() },
+                onReplaceManga = { replacementManga, replacementSource ->
+                    userStore.migrateMangaSource(
+                        oldMangaId = currentPair.first.id,
+                        newManga = replacementManga,
+                        newSource = replacementSource
+                    )
+                    refreshUserData()
+                    selectedMangaPair = replacementManga to replacementSource
+                },
                 onChapterClick = { loadedManga, allChapters, index, startPage ->
                     initialReaderPage = startPage
                     readerState = Triple(loadedManga, allChapters, index)
                 },
-                onBack = { selectedMangaPair = null })
+                onBack = { selectedMangaPair = null }
+            )
         }
+
 
         else -> {
             Row(modifier = Modifier.fillMaxSize()) {
@@ -766,31 +982,6 @@ fun KotatsuApp(
                         }
                     }
 
-                    NavigationRailItem(
-                        selected = activeTab == AppTab.FAVORITES,
-                        onClick = {
-                            refreshUserData()
-                            activeTab = AppTab.FAVORITES
-                        },
-                        icon = {
-                            BadgedBox(
-                                badge = {
-                                    if (totalUnreadFavorites > 0) {
-                                        Badge {
-                                            Text(if (totalUnreadFavorites > 99) "99+" else "$totalUnreadFavorites")
-                                        }
-                                    }
-                                }
-                            ) {
-                                Icon(
-                                    if (activeTab == AppTab.FAVORITES) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
-                                    contentDescription = "Favorites"
-                                )
-                            }
-                        },
-                        label = { Text("Favorites") },
-                        alwaysShowLabel = false
-                    )
 
                 }
 
@@ -1118,11 +1309,15 @@ private enum class SettingsSubScreen(
 ) {
     APPEARANCE("Appearance & General", "Dark theme, incognito mode, language, and content filters", Icons.Rounded.Palette),
     READER("Reader & Display", "Reading mode, RTL direction, page fit, background, and HUD", Icons.Rounded.AutoStories),
+    TRACKERS("Tracking & Sync", "AniList, MyAnimeList, and Kitsu account sync", Icons.Rounded.Sync),
+
+    SOURCES("Sources & Parsers", "Manage sources, browse catalog, enable all, and auto-updates", Icons.Rounded.Extension),
     UPDATES("Updates & Notifications", "Auto-update schedule, Windows alerts, and manual check", Icons.Rounded.Notifications),
     DOWNLOADS("Downloads & Storage", "Offline folder location, image cache size, and storage cleanup", Icons.Rounded.Folder),
     PERFORMANCE("Performance & Search", "Parallel page preloading and global search scope", Icons.Rounded.Speed),
+    NETWORK("Network & Proxy", "HTTP/SOCKS proxy, DNS-over-HTTPS, and image optimization proxy", Icons.Rounded.VpnLock),
     BACKUP("Backup & Data", "Export or restore desktop/Android backups and clear history", Icons.Rounded.Backup),
-    ABOUT("About Kotatsu Desktop", "Version info, GitHub repository, system specs, and feedback", Icons.Rounded.Info)
+    ABOUT("About Kotatsu Desktop", "Version info, GitHub repository, system specs, and feedback", Icons.Rounded.Info),
 }
 
 
@@ -1354,6 +1549,458 @@ fun SettingsScreen(
                         }
                     }
                 }
+
+                SettingsSubScreen.TRACKERS -> {
+                    var anilistInput by remember(appSettings.anilistAccessToken) { mutableStateOf(appSettings.anilistAccessToken) }
+                    var mangabakaInput by remember(appSettings.mangabakaAccessToken) { mutableStateOf(appSettings.mangabakaAccessToken) }
+                    var isVerifying by remember { mutableStateOf(false) }
+
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("AniList Tracker", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                OutlinedButton(onClick = {
+                                    openUrlCrossPlatform("https://anilist.co")
+                                }) {
+                                    Text("Get AniList Token")
+                                }
+                            }
+                            OutlinedTextField(
+                                value = anilistInput,
+                                onValueChange = { anilistInput = it },
+                                label = { Text("AniList Access Token") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Button(
+                                enabled = anilistInput.isNotBlank() && !isVerifying,
+                                onClick = {
+                                    isVerifying = true
+                                    settingsScope.launch {
+                                        TrackerSyncService.verifyAniListToken(anilistInput)
+                                            .onSuccess { username ->
+                                                onSettingsChanged(appSettings.copy(anilistAccessToken = anilistInput.trim()))
+                                                statusMessage = "Connected to AniList as $username!"
+                                            }
+                                            .onFailure { statusMessage = "AniList error: ${it.message}" }
+                                        isVerifying = false
+                                    }
+                                }
+                            ) {
+                                Text("Save & Verify AniList")
+                            }
+                        }
+                    }
+
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("MangaBaka Tracker", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                OutlinedButton(onClick = {
+                                    openUrlCrossPlatform("https://mangabaka.org")
+                                }) {
+                                    Text("Get MangaBaka Token")
+                                }
+                            }
+                            OutlinedTextField(
+                                value = mangabakaInput,
+                                onValueChange = { mangabakaInput = it },
+                                label = { Text("MangaBaka Personal Access Token") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Button(
+                                enabled = mangabakaInput.isNotBlank() && !isVerifying,
+                                onClick = {
+                                    isVerifying = true
+                                    settingsScope.launch {
+                                        TrackerSyncService.verifyMangaBakaToken(mangabakaInput)
+                                            .onSuccess { msg ->
+                                                onSettingsChanged(appSettings.copy(mangabakaAccessToken = mangabakaInput.trim()))
+                                                statusMessage = msg
+                                            }
+                                            .onFailure { statusMessage = "MangaBaka error: ${it.message}" }
+                                        isVerifying = false
+                                    }
+                                }
+                            ) {
+                                Text("Save & Verify MangaBaka")
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                enabled = !isVerifying,
+                                onClick = {
+                                    isVerifying = true
+                                    statusMessage = "Waiting for MangaBaka browser authorization..."
+                                    settingsScope.launch {
+                                        TrackerSyncService.loginMangaBakaOAuth { url ->
+                                            openUrlCrossPlatform(url)
+                                        }.onSuccess { bundle ->
+                                            onSettingsChanged(
+                                                appSettings.copy(
+                                                    mangabakaAccessToken = bundle.accessToken,
+                                                    mangabakaRefreshToken = bundle.refreshToken,
+                                                    mangabakaExpiresAt = bundle.expiresAt
+                                                )
+                                            )
+                                            statusMessage = "Connected to MangaBaka via OAuth!"
+                                        }.onFailure {
+                                            statusMessage = "MangaBaka OAuth error: ${it.message}"
+                                        }
+                                        isVerifying = false
+                                    }
+                                }
+                            ) {
+                                Text("Login with MangaBaka")
+                            }
+
+
+                            OutlinedButton(
+                                enabled = mangabakaInput.isNotBlank() && !isVerifying,
+                                onClick = {
+                                    isVerifying = true
+                                    settingsScope.launch {
+                                        TrackerSyncService.verifyMangaBakaToken(mangabakaInput)
+                                            .onSuccess { msg ->
+                                                onSettingsChanged(appSettings.copy(mangabakaAccessToken = mangabakaInput.trim()))
+                                                statusMessage = msg
+                                            }
+                                            .onFailure { statusMessage = "MangaBaka error: ${it.message}" }
+                                        isVerifying = false
+                                    }
+                                }
+                            ) {
+                                Text("Verify Saved Token")
+                            }
+                        }
+
+                    }
+                }
+
+                SettingsSubScreen.SOURCES -> {
+                    var activeSourceSubPage by remember { mutableStateOf<Int?>(null) } // null = Overview, 1 = Manage Sources, 2 = Sources Catalog
+                    var sourceSearchQuery by remember { mutableStateOf("") }
+                    var catalogLangFilter by remember { mutableStateOf("all") }
+                    var catalogTypeFilter by remember { mutableStateOf("ALL") } // ALL, MANGA, COMICS, MANHWA, MANHUA, NSFW
+                    var isUpdatingParsers by remember { mutableStateOf(false) }
+
+                    val allSources = remember {
+                        MangaParserSource.entries.sortedBy { it.title }
+                    }
+                    val enabledSources = remember(appSettings.enableAllSources, appSettings.disabledSourceNames) {
+                        if (appSettings.enableAllSources) allSources
+                        else allSources.filter { it.name !in appSettings.disabledSourceNames }
+                    }
+
+                    if (activeSourceSubPage == null) {
+                        // --- COMPACT OVERVIEW SCREEN ---
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Parser & Source Updates", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            "Installed parser version: ${appSettings.installedParserVersion}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                    }
+                                    Button(
+                                        enabled = !isUpdatingParsers,
+                                        onClick = {
+                                            isUpdatingParsers = true
+                                            statusMessage = "Checking for new & repaired manga sources..."
+                                            settingsScope.launch {
+                                                ParserAutoUpdater.checkAndDownloadParserUpdate(appSettings.installedParserVersion)
+                                                    .onSuccess { res ->
+                                                        onSettingsChanged(
+                                                            appSettings.copy(
+                                                                lastParserCheckMillis = System.currentTimeMillis(),
+                                                                installedParserVersion = res.latestVersion
+                                                            )
+                                                        )
+                                                        statusMessage = res.message
+                                                    }
+                                                    .onFailure { err ->
+                                                        statusMessage = "Parser update check failed: ${err.message}"
+                                                    }
+                                                isUpdatingParsers = false
+                                            }
+                                        }
+                                    ) {
+                                        Icon(Icons.Rounded.SystemUpdateAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(if (isUpdatingParsers) "Checking..." else "Update / Repair")
+                                    }
+                                }
+
+                                HorizontalDivider()
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Enable All Manga Sources", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            if (appSettings.enableAllSources) "All ${allSources.size} sources are active in global search"
+                                            else "${enabledSources.size} of ${allSources.size} sources enabled",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                    }
+                                    Switch(
+                                        checked = appSettings.enableAllSources,
+                                        onCheckedChange = { enableAll ->
+                                            onSettingsChanged(appSettings.copy(enableAllSources = enableAll))
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        // Sub-screen Entry 1: Manage Sources
+                        Card(
+                            onClick = {
+                                sourceSearchQuery = ""
+                                catalogTypeFilter = "ALL"
+                                activeSourceSubPage = 1
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(18.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.size(42.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Manage Sources", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "${enabledSources.size} active sources • Enable or disable individual sites",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                            }
+                        }
+
+                        // Sub-screen Entry 2: Sources Catalog
+                        Card(
+                            onClick = {
+                                sourceSearchQuery = ""
+                                catalogTypeFilter = "ALL"
+                                catalogLangFilter = "all"
+                                activeSourceSubPage = 2
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(18.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.size(42.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Rounded.Explore, contentDescription = null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Sources Catalog", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "Browse all ${allSources.size} sources by Manga, Comics, Manhwa, Manhua & NSFW",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                                Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                            }
+                        }
+                    } else {
+// --- DEDICATED SUB-SCREEN: MANAGE SOURCES (1) OR SOURCES CATALOG (2) ---
+                        val isCatalog = activeSourceSubPage == 2
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(onClick = { activeSourceSubPage = null }) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Sources & Parsers")
+                            }
+                            Text(
+                                text = if (isCatalog) "Sources Catalog (${allSources.size})" else "Manage Sources (${enabledSources.size})",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        OutlinedTextField(
+                            value = sourceSearchQuery,
+                            onValueChange = { sourceSearchQuery = it },
+                            placeholder = { Text("Search sources by name or language...") },
+                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+// Type Filter Chips: All, Manga, Comics, Manhwa, Manhua, NSFW
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            item {
+                                Text("Type:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+                            }
+                            val types = listOf(
+                                "ALL" to "All",
+                                "MANGA" to "Manga",
+                                "COMICS" to "Comics",
+                                "MANHWA" to "Manhwa",
+                                "MANHUA" to "Manhua",
+                                "NSFW" to "NSFW"
+                            )
+                            items(types) { (key, label) ->
+                                FilterChip(
+                                    selected = catalogTypeFilter == key,
+                                    onClick = { catalogTypeFilter = key },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+                        if (isCatalog) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("Lang:", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+                                listOf("all" to "All", "en" to "EN", "ja" to "JA", "ko" to "KO", "zh" to "ZH").forEach { (code, label) ->
+                                    FilterChip(
+                                        selected = catalogLangFilter == code,
+                                        onClick = { catalogLangFilter = code },
+                                        label = { Text(label) }
+                                    )
+                                }
+                            }
+                        }
+                        val baseList = if (isCatalog) allSources else enabledSources
+                        val filteredList = remember(baseList, sourceSearchQuery, catalogLangFilter, catalogTypeFilter, isCatalog, appSettings.hideNsfw) {
+                            baseList.filter { src ->
+                                val matchesSearch = sourceSearchQuery.isBlank() ||
+                                        src.title.contains(sourceSearchQuery, ignoreCase = true) ||
+                                        src.name.contains(sourceSearchQuery, ignoreCase = true) ||
+                                        src.locale.contains(sourceSearchQuery, ignoreCase = true)
+                                val matchesLang = !isCatalog || catalogLangFilter == "all" ||
+                                        src.locale.equals(catalogLangFilter, ignoreCase = true)
+                                val isNsfwSource = src.contentType.name == "HENTAI"
+                                val matchesType = when (catalogTypeFilter) {
+                                    "ALL" -> true
+                                    "NSFW" -> isNsfwSource
+                                    "MANGA" -> src.contentType.name == "MANGA"
+                                    "COMICS" -> src.contentType.name == "COMICS"
+                                    "MANHWA" -> src.locale.equals("ko", ignoreCase = true) ||
+                                            src.title.contains("manhwa", ignoreCase = true) ||
+                                            src.title.contains("webtoon", ignoreCase = true) ||
+                                            src.title.contains("toon", ignoreCase = true)
+                                    "MANHUA" -> src.locale.equals("zh", ignoreCase = true) ||
+                                            src.title.contains("manhua", ignoreCase = true)
+                                    else -> true
+                                }
+                                val respectsGlobalNsfw = (catalogTypeFilter == "NSFW") || !appSettings.hideNsfw || !isNsfwSource
+                                matchesSearch && matchesLang && matchesType && respectsGlobalNsfw
+                            }.take(100)
+                        }
+                        if (filteredList.isEmpty()) {
+                            Text("No matching sources found.", style = MaterialTheme.typography.bodyMedium)
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                filteredList.chunked(2).forEach { rowSources ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        rowSources.forEach { src ->
+                                            val isEnabled = appSettings.enableAllSources || (src.name !in appSettings.disabledSourceNames)
+                                            Surface(
+                                                tonalElevation = 2.dp,
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                        Text(
+                                                            text = src.title,
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        val tagLabel = when {
+                                                            src.contentType.name == "HENTAI" -> "NSFW"
+                                                            src.locale.equals("ko", ignoreCase = true) -> "MANHWA"
+                                                            src.locale.equals("zh", ignoreCase = true) -> "MANHUA"
+                                                            else -> src.contentType.name
+                                                        }
+                                                        Text(
+                                                            text = "${src.locale.ifBlank { "MULTI" }.uppercase()} • $tagLabel",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.secondary
+                                                        )
+                                                    }
+                                                    Switch(
+                                                        checked = isEnabled,
+                                                        onCheckedChange = { checked ->
+                                                            val updatedDisabled = if (checked) {
+                                                                appSettings.disabledSourceNames - src.name
+                                                            } else {
+                                                                appSettings.disabledSourceNames + src.name
+                                                            }
+                                                            onSettingsChanged(
+                                                                appSettings.copy(
+                                                                    enableAllSources = false,
+                                                                    disabledSourceNames = updatedDisabled
+                                                                )
+                                                            )
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (rowSources.size == 1) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 SettingsSubScreen.UPDATES -> {
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -1449,8 +2096,53 @@ fun SettingsScreen(
                 SettingsSubScreen.PERFORMANCE -> {
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Text("Smart Preload & Data Saver", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Data Saver Mode", style = MaterialTheme.typography.bodyLarge)
+                                    Text("Caps resolution to 1080p, limits preloading to 2 pages, and reduces bandwidth", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                                }
+                                Switch(
+                                    checked = appSettings.dataSaverEnabled,
+                                    onCheckedChange = { onSettingsChanged(appSettings.copy(dataSaverEnabled = it)) }
+                                )
+                            }
+                            HorizontalDivider()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Reduce Off-Screen Pages Quality", style = MaterialTheme.typography.bodyLarge)
+                                    Text("Preloads upcoming pages at lower resolution to cut RAM usage by ~65%", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                                }
+                                Switch(
+                                    checked = appSettings.reduceOffscreenQuality,
+                                    onCheckedChange = { onSettingsChanged(appSettings.copy(reduceOffscreenQuality = it)) }
+                                )
+                            }
+                            HorizontalDivider()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("32-Bit True Color Mode (ARGB_8888)", style = MaterialTheme.typography.bodyLarge)
+                                    Text("Disable to use 16-bit RGB_565 decoding for half the memory footprint", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                                }
+                                Switch(
+                                    checked = appSettings.trueColor32Bit,
+                                    onCheckedChange = { onSettingsChanged(appSettings.copy(trueColor32Bit = it)) }
+                                )
+                            }
+                            HorizontalDivider()
                             Text("Background Page Preloading", style = MaterialTheme.typography.bodyLarge)
-                            Text("Downloads upcoming pages ahead of your current page for instant turns", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf(0 to "Off", 3 to "3 Pages", 5 to "5 Pages", 10 to "10 Pages", -1 to "All Chapter Pages").forEach { (count, label) ->
                                     FilterChip(
@@ -1474,10 +2166,229 @@ fun SettingsScreen(
                         }
                     }
                 }
+                SettingsSubScreen.NETWORK -> {
+                    var proxyHostInput by remember(appSettings.proxyHost) { mutableStateOf(appSettings.proxyHost) }
+                    var proxyPortInput by remember(appSettings.proxyPort) { mutableStateOf(appSettings.proxyPort.toString()) }
+                    var cfCookieInput by remember(appSettings.mangadexClearanceCookie) { mutableStateOf(appSettings.mangadexClearanceCookie) }
+                    var customImgProxyInput by remember(appSettings.customImageProxyUrl) { mutableStateOf(appSettings.customImageProxyUrl) }
+                    var showAdvancedCookie by remember { mutableStateOf(appSettings.mangadexClearanceCookie.isNotBlank()) }
+
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            // 1. DNS-over-HTTPS (DoH)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("DNS-over-HTTPS (DoH)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "Encrypts DNS queries to bypass ISP domain blocks",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    listOf(
+                                        "DISABLED" to "Disabled",
+                                        "CLOUDFLARE" to "Cloudflare (1.1.1.1)",
+                                        "GOOGLE" to "Google (8.8.8.8)",
+                                        "ADGUARD" to "AdGuard",
+                                        "ZEROMS" to "0ms"
+                                    ).forEach { (id, label) ->
+                                        FilterChip(
+                                            selected = appSettings.dohProvider == id,
+                                            onClick = { onSettingsChanged(appSettings.copy(dohProvider = id)) },
+                                            label = { Text(label) }
+                                        )
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider()
+
+                            // 2. Image Optimization Proxy
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Image Optimization Proxy", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "Compresses and caches chapter pages via a CDN proxy",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    listOf(
+                                        "DISABLED" to "Disabled",
+                                        "WSRV_NL" to "wsrv.nl (Cloudflare CDN)",
+                                        "CUSTOM" to "Custom Proxy"
+                                    ).forEach { (id, label) ->
+                                        FilterChip(
+                                            selected = appSettings.imageProxyMode == id,
+                                            onClick = { onSettingsChanged(appSettings.copy(imageProxyMode = id)) },
+                                            label = { Text(label) }
+                                        )
+                                    }
+                                }
+                                if (appSettings.imageProxyMode == "CUSTOM") {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        OutlinedTextField(
+                                            value = customImgProxyInput,
+                                            onValueChange = { customImgProxyInput = it },
+                                            label = { Text("Custom Image Proxy Base URL") },
+                                            singleLine = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Button(onClick = {
+                                            onSettingsChanged(appSettings.copy(customImageProxyUrl = customImgProxyInput.trim()))
+                                            statusMessage = "Custom image proxy saved!"
+                                        }) {
+                                            Text("Save")
+                                        }
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider()
+
+                            // 3. Custom HTTP / SOCKS Proxy (Compact Collapsible)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Custom HTTP / SOCKS Proxy", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            if (appSettings.proxyEnabled) "${appSettings.proxyType}://${appSettings.proxyHost}:${appSettings.proxyPort}"
+                                            else "Off • Direct connection",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                    }
+                                    Switch(
+                                        checked = appSettings.proxyEnabled,
+                                        onCheckedChange = { onSettingsChanged(appSettings.copy(proxyEnabled = it)) }
+                                    )
+                                }
+
+                                if (appSettings.proxyEnabled) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        listOf("SOCKS", "HTTP").forEach { type ->
+                                            FilterChip(
+                                                selected = appSettings.proxyType.equals(type, ignoreCase = true),
+                                                onClick = { onSettingsChanged(appSettings.copy(proxyType = type)) },
+                                                label = { Text(type) }
+                                            )
+                                        }
+                                        OutlinedTextField(
+                                            value = proxyHostInput,
+                                            onValueChange = { proxyHostInput = it },
+                                            label = { Text("Host") },
+                                            singleLine = true,
+                                            modifier = Modifier.weight(2f)
+                                        )
+                                        OutlinedTextField(
+                                            value = proxyPortInput,
+                                            onValueChange = { proxyPortInput = it },
+                                            label = { Text("Port") },
+                                            singleLine = true,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Button(onClick = {
+                                            val parsedPort = proxyPortInput.trim().toIntOrNull() ?: appSettings.proxyPort
+                                            onSettingsChanged(
+                                                appSettings.copy(
+                                                    proxyHost = proxyHostInput.trim(),
+                                                    proxyPort = parsedPort
+                                                )
+                                            )
+                                            statusMessage = "Proxy settings saved!"
+                                        }) {
+                                            Text("Save")
+                                        }
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider()
+
+                            // 4. Optional Clearance Cookie (Collapsed by default)
+                            Row(
+                                modifier = Modifier.fillMaxWidth().clickable { showAdvancedCookie = !showAdvancedCookie },
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Advanced Clearance Cookie", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                Icon(
+                                    if (showAdvancedCookie) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = null
+                                )
+                            }
+                            if (showAdvancedCookie) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedTextField(
+                                        value = cfCookieInput,
+                                        onValueChange = { cfCookieInput = it },
+                                        label = { Text("cf_clearance Cookie (Optional)") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Button(onClick = {
+                                        onSettingsChanged(appSettings.copy(mangadexClearanceCookie = cfCookieInput.trim()))
+                                        statusMessage = "Clearance cookie saved!"
+                                    }) {
+                                        Text("Save")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 SettingsSubScreen.BACKUP -> {
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            Text("Local Data Path: ${userStore.getStoragePath()}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                            Text("Automatic Periodic Backups", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Enable Periodic Auto-Backup", style = MaterialTheme.typography.bodyLarge)
+                                    Text("Saves rolling JSON backups to ${userStore.getPeriodicBackupDir().absolutePath}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                                }
+                                Switch(
+                                    checked = appSettings.periodicBackupEnabled,
+                                    onCheckedChange = { onSettingsChanged(appSettings.copy(periodicBackupEnabled = it)) }
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf(12 to "Every 12h", 24 to "Daily", 72 to "Every 3 Days", 168 to "Weekly").forEach { (hrs, label) ->
+                                    FilterChip(
+                                        selected = appSettings.periodicBackupIntervalHours == hrs,
+                                        onClick = { onSettingsChanged(appSettings.copy(periodicBackupIntervalHours = hrs)) },
+                                        label = { Text(label) }
+                                    )
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedButton(onClick = {
+                                    val savedFile = userStore.createRollingBackup(appSettings.periodicBackupKeepCount)
+                                    onSettingsChanged(appSettings.copy(lastPeriodicBackupMillis = System.currentTimeMillis()))
+                                    statusMessage = "Periodic backup created: ${savedFile.name}"
+                                }) {
+                                    Text("Run Auto-Backup Now")
+                                }
+                                OutlinedButton(onClick = { openFolderCrossPlatform(userStore.getPeriodicBackupDir()) }) {
+                                    Text("Open Backups Folder")
+                                }
+                            }
+                            HorizontalDivider()
+                            Text("Manual Export & Import", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Button(onClick = {
                                     val file = pickBackupFile(isSave = true)
@@ -1548,17 +2459,14 @@ fun SettingsScreen(
                             ) {
                                 Text("Downloaded Manga Size: $downloadsSize", style = MaterialTheme.typography.bodyLarge)
                                 OutlinedButton(
-                                    onClick = {
-                                        downloadsDir.mkdirs()
-                                        if (java.awt.Desktop.isDesktopSupported()) {
-                                            runCatching { java.awt.Desktop.getDesktop().open(downloadsDir) }
-                                        }
-                                    }
+                                    onClick = { openFolderCrossPlatform(downloadsDir) }
                                 ) {
                                     Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("Open Folder")
                                 }
+
+
                             }
 
                             HorizontalDivider()
@@ -1594,9 +2502,14 @@ fun SettingsScreen(
                     }
                 }
 
+
+
                 SettingsSubScreen.ABOUT -> {
-                    val platformContext = LocalPlatformContext.current
                     var showAboutFeedback by remember { mutableStateOf(false) }
+                    var isCheckingAppUpdate by remember { mutableStateOf(false) }
+                    var appUpdateStatusMessage by remember { mutableStateOf<String?>(null) }
+                    var manualUpdateRelease by remember { mutableStateOf<AppReleaseInfo?>(null) }
+                    val aboutIcon = rememberIcoPainter("app_icon.ico")
 
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -1604,19 +2517,35 @@ fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
-                                Image(
-                                    painter = painterResource("app_icon.png"),
-                                    contentDescription = "Kotatsu Desktop",
-                                    modifier = Modifier.size(56.dp).clip(RoundedCornerShape(12.dp))
-                                )
+                                if (aboutIcon != null) {
+                                    Image(
+                                        painter = aboutIcon,
+                                        contentDescription = "Kotatsu Desktop",
+                                        modifier = Modifier.size(56.dp).clip(RoundedCornerShape(12.dp))
+                                    )
+                                }
                                 Column {
                                     Text("Kotatsu Desktop", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                                     Text(
-                                        "Version 0.3.0 • Kotlin Multiplatform & Compose Desktop",
+                                        "Version ${AppUpdateChecker.CURRENT_VERSION} • Kotlin Multiplatform & Compose Desktop",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                 }
+                            }
+
+                            HorizontalDivider()
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Check for App Updates on Startup", style = MaterialTheme.typography.bodyLarge)
+                                Switch(
+                                    checked = appSettings.checkAppUpdatesOnStartup,
+                                    onCheckedChange = { onSettingsChanged(appSettings.copy(checkAppUpdatesOnStartup = it)) }
+                                )
                             }
 
                             HorizontalDivider()
@@ -1642,16 +2571,39 @@ fun SettingsScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Button(
                                     onClick = {
-                                        runCatching {
-                                            if (java.awt.Desktop.isDesktopSupported()) {
-                                                java.awt.Desktop.getDesktop().browse(java.net.URI("https://github.com"))
-                                            }
-                                        }
+                                        openUrlCrossPlatform("https://github.com")
                                     }
                                 ) {
                                     Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("GitHub Repository")
+                                }
+
+                                OutlinedButton(
+                                    enabled = !isCheckingAppUpdate,
+                                    onClick = {
+                                        isCheckingAppUpdate = true
+                                        appUpdateStatusMessage = null
+                                        settingsScope.launch {
+                                            AppUpdateChecker.checkForUpdate()
+                                                .onSuccess { update ->
+                                                    if (update != null) {
+                                                        manualUpdateRelease = update
+                                                        appUpdateStatusMessage = "Update ${update.versionTag} available!"
+                                                    } else {
+                                                        appUpdateStatusMessage = "You're on the latest version (v${AppUpdateChecker.CURRENT_VERSION})."
+                                                    }
+                                                }
+                                                .onFailure { err ->
+                                                    appUpdateStatusMessage = "Update check failed: ${err.message}"
+                                                }
+                                            isCheckingAppUpdate = false
+                                        }
+                                    }
+                                ) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(if (isCheckingAppUpdate) "Checking..." else "Check for Updates")
                                 }
 
                                 OutlinedButton(onClick = { showAboutFeedback = true }) {
@@ -1660,7 +2612,41 @@ fun SettingsScreen(
                                     Text("Report Bug / Feedback")
                                 }
                             }
+
+                            appUpdateStatusMessage?.let { msg ->
+                                Text(
+                                    text = msg,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
+                    }
+
+                    manualUpdateRelease?.let { update ->
+                        AlertDialog(
+                            onDismissRequest = { manualUpdateRelease = null },
+                            title = { Text("${update.title} (${update.versionTag})") },
+                            text = {
+                                Column(modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                                    Text(update.changelog.ifBlank { "Bug fixes and improvements." }, style = MaterialTheme.typography.bodySmall)
+                                }
+                            },
+                            confirmButton = {
+                                Button(onClick = {
+                                    val targetUrl = AppUpdateChecker.getBestDownloadUrl(update)
+                                    openUrlCrossPlatform(targetUrl)
+                                    manualUpdateRelease = null
+                                }) {
+                                    Text("Download")
+                                }
+                            },
+
+                            dismissButton = {
+                                TextButton(onClick = { manualUpdateRelease = null }) { Text("Close") }
+                            }
+                        )
                     }
 
                     if (showAboutFeedback) {
@@ -1799,9 +2785,30 @@ fun MangaSearchScreen(
     val hideNsfw = appSettings.hideNsfw
     var selectedSort by remember { mutableStateOf(SortOrder.POPULARITY) }
     var selectedTags by remember { mutableStateOf<Set<MangaTag>>(emptySet()) }
+    var selectedTypeFilter by remember { mutableStateOf("ALL") } // ALL, MANGA, COMICS, MANHWA, MANHUA, NSFW
+    var selectedGenreName by remember { mutableStateOf<String?>(null) }
     var filterOptions by remember { mutableStateOf<MangaListFilterOptions?>(null) }
-    val availableSources = remember(selectedLanguage, hideNsfw) {
-        service.getFilteredSources(language = selectedLanguage, hideNsfw = hideNsfw)
+    val effectiveHideNsfw = if (selectedTypeFilter == "NSFW") false else hideNsfw
+    val availableSources = remember(selectedLanguage, effectiveHideNsfw, selectedTypeFilter, appSettings.enableAllSources, appSettings.disabledSourceNames) {
+        service.getFilteredSources(language = selectedLanguage, hideNsfw = effectiveHideNsfw)
+            .filter { src ->
+                val enabledOk = appSettings.enableAllSources || src.name !in appSettings.disabledSourceNames
+                val isNsfwSrc = src.contentType.name == "HENTAI"
+                val typeOk = when (selectedTypeFilter) {
+                    "ALL" -> true
+                    "NSFW" -> isNsfwSrc
+                    "MANGA" -> src.contentType.name == "MANGA"
+                    "COMICS" -> src.contentType.name == "COMICS"
+                    "MANHWA" -> src.locale.equals("ko", ignoreCase = true) ||
+                            src.title.contains("manhwa", ignoreCase = true) ||
+                            src.title.contains("webtoon", ignoreCase = true) ||
+                            src.title.contains("toon", ignoreCase = true)
+                    "MANHUA" -> src.locale.equals("zh", ignoreCase = true) ||
+                            src.title.contains("manhua", ignoreCase = true)
+                    else -> true
+                }
+                enabledOk && typeOk
+            }
     }
     var multiSourceResults by remember { mutableStateOf<Map<MangaParserSource, List<Manga>>>(emptyMap()) }
     var viewedSource by remember { mutableStateOf(lockedSource) }
@@ -1900,7 +2907,19 @@ fun MangaSearchScreen(
         }
     }
     val currentSource = viewedSource
-    val displayedManga = if (currentSource != null) multiSourceResults[currentSource].orEmpty() else emptyList()
+    val sourceTags = filterOptions?.availableTags?.toList().orEmpty()
+    val rawManga = if (currentSource != null) multiSourceResults[currentSource].orEmpty() else emptyList()
+    val displayedManga = remember(rawManga, selectedGenreName, sourceTags) {
+        val activeGenre = selectedGenreName
+        if (activeGenre.isNullOrBlank() || sourceTags.isNotEmpty()) {
+            rawManga
+        } else {
+            rawManga.filter { manga ->
+                manga.tags.any { it.title.equals(activeGenre, ignoreCase = true) }
+            }
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
 // Filter & Source Bar (Search input lives in the top header!)
         Row(
@@ -1930,6 +2949,37 @@ fun MangaSearchScreen(
                     selectedSort = order
                     executeSearch()
                 }, label = { Text(label) })
+            }
+        }
+        // Content Type Filter Bar: All, Manga, Comics, Manhwa, Manhua, NSFW
+        Spacer(modifier = Modifier.height(6.dp))
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            item {
+                Text("Type:", style = MaterialTheme.typography.labelLarge)
+            }
+            val typeChips = listOf(
+                "ALL" to "All",
+                "MANGA" to "Manga",
+                "COMICS" to "Comics",
+                "MANHWA" to "Manhwa",
+                "MANHUA" to "Manhua",
+                "NSFW" to "NSFW"
+            )
+            items(typeChips) { (key, label) ->
+                FilterChip(
+                    selected = selectedTypeFilter == key,
+                    onClick = {
+                        selectedTypeFilter = key
+                        if (searchQuery.isNotBlank() || lockedSource != null) {
+                            executeSearch()
+                        }
+                    },
+                    label = { Text(label) }
+                )
             }
         }
         if (multiSourceResults.isNotEmpty()) {
@@ -1964,36 +3014,66 @@ fun MangaSearchScreen(
                 )
             }
         }
-        val tags = filterOptions?.availableTags?.toList().orEmpty()
-        if (tags.isNotEmpty() && currentSource != null) {
-            Spacer(modifier = Modifier.height(6.dp))
-            val genresListState = rememberLazyListState()
-            val visibleTags = remember(tags) { tags.take(30) }
-            Column(modifier = Modifier.fillMaxWidth()) {
-                LazyRow(
-                    state = genresListState,
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    item {
-                        Text("Genres (${currentSource.title}):", style = MaterialTheme.typography.labelMedium)
-                    }
-                    items(visibleTags) { tag ->
+        val globalGenreNames = remember(multiSourceResults) {
+            val discovered = multiSourceResults.values.flatten()
+                .flatMap { it.tags }
+                .map { it.title.trim() }
+                .filter { it.isNotBlank() }
+                .groupingBy { it }
+                .eachCount()
+                .entries
+                .sortedByDescending { it.value }
+                .map { it.key }
+            if (discovered.isNotEmpty()) discovered.take(25)
+            else listOf("Action", "Adventure", "Comedy", "Drama", "Fantasy", "Isekai", "Martial Arts", "Romance", "Sci-Fi", "Slice of Life")
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+        val genresListState = rememberLazyListState()
+        Column(modifier = Modifier.fillMaxWidth()) {
+            LazyRow(
+                state = genresListState,
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                item {
+                    Text(
+                        text = if (sourceTags.isNotEmpty() && currentSource != null) "Genres (${currentSource.title}):" else "Genres:",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+                if (sourceTags.isNotEmpty() && currentSource != null) {
+                    items(sourceTags.take(30)) { tag ->
                         val isSelected = tag in selectedTags
-                        FilterChip(selected = isSelected, onClick = {
-                            val updatedTags = if (isSelected) selectedTags - tag else selectedTags + tag
-                            selectedTags = updatedTags
-                            triggerSingleSourceSearch(targetSource = currentSource, tagsToUse = updatedTags)
-                        }, label = { Text(tag.title) })
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                val updatedTags = if (isSelected) selectedTags - tag else selectedTags + tag
+                                selectedTags = updatedTags
+                                triggerSingleSourceSearch(targetSource = currentSource, tagsToUse = updatedTags)
+                            },
+                            label = { Text(tag.title) }
+                        )
+                    }
+                } else {
+                    items(globalGenreNames) { genre ->
+                        val isSelected = selectedGenreName.equals(genre, ignoreCase = true)
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                selectedGenreName = if (isSelected) null else genre
+                            },
+                            label = { Text(genre) }
+                        )
                     }
                 }
-                HorizontalScrollbar(
-                    adapter = rememberScrollbarAdapter(genresListState),
-                    interactionSource = remember { MutableInteractionSource() },
-                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
-                )
             }
+            HorizontalScrollbar(
+                adapter = rememberScrollbarAdapter(genresListState),
+                interactionSource = remember { MutableInteractionSource() },
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+            )
         }
         Spacer(modifier = Modifier.height(8.dp))
         Text(text = statusText, style = MaterialTheme.typography.bodySmall)
@@ -2064,6 +3144,7 @@ fun SavedLibraryScreen(
     val downloadTasks by downloadManager.tasks.collectAsState()
 
 
+
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -2115,6 +3196,15 @@ fun SavedLibraryScreen(
             }
         }
 
+        var selectedCategoryId by remember { mutableStateOf<String?>(null) }
+        var showNewCategoryDialog by remember { mutableStateOf(false) }
+        var assignCategoriesTarget by remember { mutableStateOf<SavedManga?>(null) }
+        val categories = remember(cacheRefreshTick) { userStore.getCategories() }
+        val filteredItems = remember(items, selectedCategoryId) {
+            if (selectedCategoryId == null) items
+            else items.filter { selectedCategoryId in it.categoryIds }
+        }
+
         updateStatusText?.let { msg ->
             Spacer(modifier = Modifier.height(6.dp))
             Text(
@@ -2127,6 +3217,42 @@ fun SavedLibraryScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+        ) {
+            item {
+                FilterChip(
+                    selected = selectedCategoryId == null,
+                    onClick = { selectedCategoryId = null },
+                    label = { Text("All (${items.size})") }
+                )
+            }
+            items(categories, key = { it.id }) { cat ->
+                val count = items.count { cat.id in it.categoryIds }
+                FilterChip(
+                    selected = selectedCategoryId == cat.id,
+                    onClick = { selectedCategoryId = cat.id },
+                    label = { Text("${cat.name} ($count)") }
+                )
+            }
+            item {
+                AssistChip(
+                    onClick = { showNewCategoryDialog = true },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Rounded.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = { Text("New Category") }
+                )
+            }
+        }
+
+
         if (items.isEmpty()) {
             Text(emptyMessage, style = MaterialTheme.typography.bodyMedium)
         } else if (isCompactGrid) {
@@ -2135,7 +3261,7 @@ fun SavedLibraryScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(items, key = { it.id }) { saved ->
+                items(filteredItems, key = { it.id }) { saved ->
                     val cached = remember(saved.id, cacheRefreshTick) { userStore.getCachedDetails(saved.id) }
                     val newCount = maxOf(saved.newChaptersCount, cached?.newChaptersCount ?: 0)
                     val totalCh = cached?.chapters?.size ?: 0
@@ -2173,6 +3299,8 @@ fun SavedLibraryScreen(
                                     coverUrl = saved.coverUrl,
                                     title = saved.title,
                                     newChaptersCount = newCount,
+                                    isDownloaded = isDownloaded,
+                                    progressFraction = if (totalCh > 0) favProgress else null,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(190.dp)
@@ -2193,8 +3321,6 @@ fun SavedLibraryScreen(
                                 )
                             }
                         }
-
-
                         FavoriteItemContextMenu(
                             expanded = showContextMenu,
                             saved = saved,
@@ -2208,13 +3334,16 @@ fun SavedLibraryScreen(
                             onDataChanged = {
                                 cacheRefreshTick++
                                 onDataChanged()
-                            })
+                            },
+                            onManageCategories = { assignCategoriesTarget = saved }
+                        )
+
                     }
                 }
             }
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(items, key = { it.id }) { saved ->
+                items(filteredItems, key = { it.id }) { saved ->
                     val cached = remember(saved.id, cacheRefreshTick) { userStore.getCachedDetails(saved.id) }
                     val newCount = cached?.newChaptersCount ?: 0
                     val totalCh = cached?.chapters?.size ?: 0
@@ -2290,10 +3419,85 @@ fun SavedLibraryScreen(
                             onDataChanged = {
                                 cacheRefreshTick++
                                 onDataChanged()
-                            })
+                            },
+                            onManageCategories = { assignCategoriesTarget = saved }
+                        )
                     }
                 }
             }
+        }
+
+        if (showNewCategoryDialog) {
+            var catName by remember { mutableStateOf("") }
+            AlertDialog(
+                onDismissRequest = { showNewCategoryDialog = false },
+                title = { Text("Create Favorites Category", fontWeight = FontWeight.Bold) },
+                text = {
+                    OutlinedTextField(
+                        value = catName,
+                        onValueChange = { catName = it },
+                        label = { Text("Category Name (e.g. Reading, Completed)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        enabled = catName.isNotBlank(),
+                        onClick = {
+                            userStore.createCategory(catName)
+                            cacheRefreshTick++
+                            showNewCategoryDialog = false
+                        }
+                    ) { Text("Create") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showNewCategoryDialog = false }) { Text("Cancel") }
+                }
+            )
+        }
+
+        assignCategoriesTarget?.let { targetManga ->
+            var chosenIds by remember(targetManga.id) { mutableStateOf(targetManga.categoryIds) }
+            AlertDialog(
+                onDismissRequest = { assignCategoriesTarget = null },
+                title = { Text("Categories for ${targetManga.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (categories.isEmpty()) {
+                            Text("No categories created yet. Click '+ New Category' at the top of Favorites first.")
+                        } else {
+                            categories.forEach { cat ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable {
+                                        chosenIds = if (cat.id in chosenIds) chosenIds - cat.id else chosenIds + cat.id
+                                    },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = cat.id in chosenIds,
+                                        onCheckedChange = { checked ->
+                                            chosenIds = if (checked) chosenIds + cat.id else chosenIds - cat.id
+                                        }
+                                    )
+                                    Text(cat.name, modifier = Modifier.padding(start = 8.dp))
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        userStore.setFavoriteCategories(targetManga.id, chosenIds)
+                        cacheRefreshTick++
+                        onDataChanged()
+                        assignCategoriesTarget = null
+                    }) { Text("Save") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { assignCategoriesTarget = null }) { Text("Cancel") }
+                }
+            )
         }
     }
 }
@@ -2305,7 +3509,8 @@ private fun FavoriteItemContextMenu(
     userStore: UserDataStore,
     onDismiss: () -> Unit,
     onOpen: () -> Unit,
-    onDataChanged: () -> Unit
+    onDataChanged: () -> Unit,
+    onManageCategories: () -> Unit
 ) {
     DropdownMenu(
         expanded = expanded, onDismissRequest = onDismiss, modifier = Modifier.width(230.dp)
@@ -2325,6 +3530,33 @@ private fun FavoriteItemContextMenu(
                 onDataChanged()
                 onDismiss()
             })
+        DropdownMenuItem(
+            leadingIcon = {
+                Icon(
+                    if (saved.notifyOnUpdates) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsOff,
+                    contentDescription = null
+                )
+            },
+            text = {
+                Text(
+                    if (saved.notifyOnUpdates) "New chapter alerts: ON" else "Check for new chapters & notify"
+                )
+            },
+            onClick = {
+                userStore.toggleFavoriteNotify(saved.id)
+                onDataChanged()
+                onDismiss()
+            }
+        )
+        DropdownMenuItem(
+            leadingIcon = { Icon(Icons.Rounded.Label, contentDescription = null) },
+            text = { Text("Assign Categories") },
+            onClick = {
+                onDismiss()
+                onManageCategories()
+            }
+        )
+
         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
         DropdownMenuItem(leadingIcon = {
             Icon(
@@ -2336,6 +3568,8 @@ private fun FavoriteItemContextMenu(
             onDismiss()
         })
     }
+
+
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -3183,15 +4417,16 @@ fun DownloadsScreen(
                         )
                         DropdownMenuItem(
                             leadingIcon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null) },
-                            text = { Text("Open Folder in Explorer") },
+                            text = { Text("Open Folder") },
                             onClick = {
                                 val folder = File(downloadManager.defaultDownloadsDir, summary.mangaId.toString())
-                                if (folder.exists() && java.awt.Desktop.isDesktopSupported()) {
-                                    runCatching { java.awt.Desktop.getDesktop().open(folder) }
+                                if (folder.exists()) {
+                                    openFolderCrossPlatform(folder)
                                 }
                                 showMenu = false
                             }
                         )
+
                         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                         DropdownMenuItem(
                             leadingIcon = {
@@ -3227,9 +4462,10 @@ private fun HistoryItemContextMenu(
     onDataChanged: () -> Unit
 ) {
     val isFav = remember(expanded, entry.manga.id) { userStore.isFavorite(entry.manga.id) }
+    val isNotifyOn = remember(expanded, entry.manga.id) { userStore.isNotifyEnabled(entry.manga.id) }
 
     DropdownMenu(
-        expanded = expanded, onDismissRequest = onDismiss, modifier = Modifier.width(230.dp)
+        expanded = expanded, onDismissRequest = onDismiss, modifier = Modifier.width(240.dp)
     ) {
         DropdownMenuItem(
             leadingIcon = { Icon(Icons.Rounded.OpenInNew, contentDescription = null) },
@@ -3251,6 +4487,24 @@ private fun HistoryItemContextMenu(
             }
             onDismiss()
         })
+        DropdownMenuItem(
+            leadingIcon = {
+                Icon(
+                    if (isNotifyOn) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsOff,
+                    contentDescription = null
+                )
+            },
+            text = {
+                Text(
+                    if (isNotifyOn) "New chapter alerts: ON" else "Check for new chapters & notify"
+                )
+            },
+            onClick = {
+                userStore.toggleHistoryNotify(entry)
+                onDataChanged()
+                onDismiss()
+            }
+        )
         DropdownMenuItem(
             leadingIcon = { Icon(Icons.Rounded.RestartAlt, contentDescription = null) },
             text = { Text("Reset Read Chapters") },
@@ -3279,11 +4533,15 @@ fun MangaDetailsScreen(
     source: MangaParserSource,
     service: MangaService,
     userStore: UserDataStore,
+    appSettings: AppSettings,
     downloadManager: ChapterDownloadManager,
     onFavoriteToggled: () -> Unit,
+    onReplaceManga: (Manga, MangaParserSource) -> Unit = { _, _ -> },
     onChapterClick: (Manga, List<MangaChapter>, Int, Int) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onSettingsChanged: (AppSettings) -> Unit = {}
 ) {
+
     val initialCache = remember(initialManga.id) { userStore.getCachedDetails(initialManga.id) }
     var cachedChapters by remember(initialManga.id) {
         mutableStateOf(initialCache?.chapters?.mapNotNull { it.toKotatsuChapter() }.orEmpty())
@@ -3292,7 +4550,14 @@ fun MangaDetailsScreen(
     var isRefreshing by remember { mutableStateOf(true) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var isFavorite by remember(initialManga.id) { mutableStateOf(userStore.isFavorite(initialManga.id)) }
-    val historyEntry = remember(initialManga.id) { userStore.getHistoryForManga(initialManga.id) }
+    var showTrackDialog by remember { mutableStateOf(false) }
+    var boundTrackers by remember(detailedManga.id) {
+        mutableStateOf(userStore.getTrackedBindings(detailedManga.id))
+    }
+    var historyRefreshTick by remember { mutableStateOf(0) }
+    val historyEntry = remember(initialManga.id, historyRefreshTick) {
+        userStore.getHistoryForManga(initialManga.id)
+    }
     val scope = rememberCoroutineScope()
     val downloadTasks by downloadManager.tasks.collectAsState()
     val activeMangaTask = downloadTasks[detailedManga.id]?.takeIf {
@@ -3304,6 +4569,8 @@ fun MangaDetailsScreen(
     var sortChaptersAscending by remember { mutableStateOf(true) }
     var showUnreadOnly by remember { mutableStateOf(false) }
     var showBatchSaveDialog by remember { mutableStateOf(false) }
+    var detailsMenuExpanded by remember { mutableStateOf(false) }
+    var showAlternativesDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(initialManga.id, source) {
         isRefreshing = true
@@ -3382,20 +4649,64 @@ fun MangaDetailsScreen(
                 modifier = Modifier.weight(1f)
             )
 
-            OutlinedButton(
-                onClick = { showBatchSaveDialog = true }, enabled = chapters.isNotEmpty()
-            ) {
-                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Download")
+            Box {
+                IconButton(onClick = { detailsMenuExpanded = true }) {
+                    Icon(Icons.Rounded.MoreVert, contentDescription = "More options")
+                }
+
+                DropdownMenu(
+                    expanded = detailsMenuExpanded,
+                    onDismissRequest = { detailsMenuExpanded = false },
+                    modifier = Modifier.width(230.dp)
+                ) {
+                    DropdownMenuItem(
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                                contentDescription = null
+                            )
+                        },
+                        text = { Text(if (isFavorite) "Remove from Favorites" else "Add to Favorites") },
+                        onClick = {
+                            isFavorite = userStore.toggleFavorite(detailedManga, source)
+                            onFavoriteToggled()
+                            detailsMenuExpanded = false
+                        }
+                    )
+                    DropdownMenuItem(
+                        leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                        text = { Text("Download Chapters") },
+                        enabled = chapters.isNotEmpty(),
+                        onClick = {
+                            detailsMenuExpanded = false
+                            showBatchSaveDialog = true
+                        }
+                    )
+                    DropdownMenuItem(
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (boundTrackers.isNotEmpty()) Icons.Rounded.Sync else Icons.Rounded.AddLink,
+                                contentDescription = null
+                            )
+                        },
+                        text = { Text(if (boundTrackers.isEmpty()) "Track Series" else "Tracked (${boundTrackers.size})") },
+                        onClick = {
+                            detailsMenuExpanded = false
+                            showTrackDialog = true
+                        }
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                    DropdownMenuItem(
+                        leadingIcon = { Icon(Icons.Rounded.FindReplace, contentDescription = null) },
+                        text = { Text("Find Alternatives") },
+                        onClick = {
+                            detailsMenuExpanded = false
+                            showAlternativesDialog = true
+                        }
+                    )
+                }
             }
-            Button(
-                onClick = {
-                    isFavorite = userStore.toggleFavorite(detailedManga, source)
-                    onFavoriteToggled()
-                }) {
-                Text(if (isFavorite) "★ In Favorites" else "☆ Add to Favorites")
-            }
+
         }
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -3687,6 +4998,331 @@ fun MangaDetailsScreen(
             })
     }
 
+    if (showTrackDialog) {
+        var selectedTracker by remember { mutableStateOf("ANILIST") }
+        var searchQuery by remember { mutableStateOf(detailedManga.title) }
+        var searchHits by remember { mutableStateOf<List<TrackerSearchHit>>(emptyList()) }
+        var isSearching by remember { mutableStateOf(false) }
+        var statusMsg by remember { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { showTrackDialog = false },
+            title = { Text("Track Series", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("ANILIST" to "AniList", "MANGABAKA" to "MangaBaka").forEach { (id, label) ->
+                            FilterChip(
+                                selected = selectedTracker == id,
+                                onClick = {
+                                    selectedTracker = id
+                                    searchHits = emptyList()
+                                },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+
+                    boundTrackers.forEach { bound ->
+                        Surface(tonalElevation = 2.dp, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier.padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    "${bound.trackerId}: ${bound.remoteTitle} (Ch. ${bound.lastSyncedChapter})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = {
+                                    userStore.removeTrackedBinding(detailedManga.id, bound.trackerId)
+                                    boundTrackers = userStore.getTrackedBindings(detailedManga.id)
+                                }) {
+                                    Text("Unbind", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    }
+
+                    if (boundTrackers.isNotEmpty()) {
+                        var isPulling by remember { mutableStateOf(false) }
+                        OutlinedButton(
+                            enabled = !isPulling && chapters.isNotEmpty(),
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                isPulling = true
+                                statusMsg = null
+                                scope.launch {
+                                    var maxPulledChapter = 0
+                                    val errors = mutableListOf<String>()
+                                    for (bound in boundTrackers) {
+                                        TrackerSyncService.fetchRemoteProgress(
+                                            binding = bound,
+                                            appSettings = appSettings,
+                                            onSaveSettings = onSettingsChanged
+                                        ).onSuccess { remoteCh ->
+                                            if (remoteCh > maxPulledChapter) {
+                                                maxPulledChapter = remoteCh
+                                            }
+                                            if (remoteCh > bound.lastSyncedChapter) {
+                                                userStore.saveTrackedBinding(
+                                                    detailedManga.id,
+                                                    bound.copy(lastSyncedChapter = remoteCh)
+                                                )
+                                            }
+                                        }.onFailure { err ->
+                                            errors.add("${bound.trackerId}: ${err.message}")
+                                        }
+                                    }
+
+                                    boundTrackers = userStore.getTrackedBindings(detailedManga.id)
+
+                                    if (maxPulledChapter > 0) {
+                                        val markedCount = userStore.applyRemoteProgress(
+                                            manga = detailedManga,
+                                            source = source,
+                                            chapters = chapters,
+                                            remoteChapterNumber = maxPulledChapter
+                                        )
+                                        historyRefreshTick++
+                                        onFavoriteToggled()
+                                        statusMsg = "Pulled Ch. $maxPulledChapter ($markedCount chapters marked read locally)!"
+                                    } else if (errors.isNotEmpty()) {
+                                        statusMsg = errors.joinToString(" | ")
+                                    } else {
+                                        statusMsg = "Remote progress is at Ch. 0 — nothing to pull."
+                                    }
+                                    isPulling = false
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (isPulling) "Pulling Progress..." else "Pull Progress from Trackers")
+                        }
+                    }
+
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            label = { Text("Search Title") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            enabled = searchQuery.isNotBlank() && !isSearching,
+                            onClick = {
+                                isSearching = true
+                                statusMsg = null
+                                scope.launch {
+                                    val token = if (selectedTracker == "ANILIST") appSettings.anilistAccessToken else appSettings.mangabakaAccessToken
+                                    TrackerSyncService.searchSeries(selectedTracker, searchQuery, token)
+                                        .onSuccess { searchHits = it }
+                                        .onFailure { statusMsg = it.message }
+                                    isSearching = false
+                                }
+                            }
+                        ) {
+                            Text(if (isSearching) "..." else "Search")
+                        }
+                    }
+
+                    statusMsg?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+
+                    LazyColumn(modifier = Modifier.heightIn(max = 220.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(searchHits) { hit ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    val newBinding = TrackedMangaBinding(
+                                        trackerId = hit.trackerId,
+                                        remoteSeriesId = hit.remoteSeriesId,
+                                        remoteTitle = hit.title,
+                                        remoteUrl = hit.siteUrl,
+                                        totalRemoteChapters = hit.totalChapters
+                                    )
+                                    userStore.saveTrackedBinding(detailedManga.id, newBinding)
+                                    boundTrackers = userStore.getTrackedBindings(detailedManga.id)
+                                    statusMsg = "Bound to ${hit.title}!"
+                                }
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Text(hit.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        text = "${hit.totalChapters ?: "?"} chapters",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showTrackDialog = false }) { Text("Done") }
+            }
+        )
+    }
+
+    if (showAlternativesDialog) {
+        var altQuery by remember { mutableStateOf(detailedManga.title) }
+        var altHits by remember { mutableStateOf<List<Pair<MangaParserSource, Manga>>>(emptyList()) }
+        var isSearchingAlt by remember { mutableStateOf(false) }
+        var altStatus by remember { mutableStateOf("Searching other sources for \"${detailedManga.title}\"...") }
+        var altSearchJob by remember { mutableStateOf<Job?>(null) }
+
+        fun runAlternativeSearch(queryText: String) {
+            altSearchJob?.cancel()
+            altSearchJob = scope.launch {
+                isSearchingAlt = true
+                altHits = emptyList()
+                val candidates = service.getFilteredSources(
+                    language = appSettings.defaultLanguage,
+                    hideNsfw = appSettings.hideNsfw
+                ).filter {
+                    it != source && (appSettings.enableAllSources || it.name !in appSettings.disabledSourceNames)
+                }.take(appSettings.maxSearchSources)
+
+                altStatus = "Scanning ${candidates.size} sources for \"$queryText\"..."
+                try {
+                    service.searchAcrossSources(
+                        sourcesToSearch = candidates,
+                        query = queryText,
+                        sortOrder = SortOrder.POPULARITY,
+                        hideNsfw = appSettings.hideNsfw,
+                    ).collect { hit ->
+                        val newPairs = hit.results.take(3).map { hit.source to it }
+                        altHits = altHits + newPairs
+                        altStatus = "Found ${altHits.size} match(es) so far..."
+                    }
+                    altStatus = if (altHits.isEmpty()) {
+                        "No alternatives found. Try editing the search title above."
+                    } else {
+                        "Found ${altHits.size} alternative(s). Click one to replace this title:"
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    altStatus = "Search error: ${e.message}"
+                } finally {
+                    isSearchingAlt = false
+                }
+            }
+        }
+
+        LaunchedEffect(Unit) {
+            runAlternativeSearch(altQuery)
+        }
+
+        AlertDialog(
+            onDismissRequest = {
+                altSearchJob?.cancel()
+                showAlternativesDialog = false
+            },
+            title = {
+                Column {
+                    Text("Find Alternatives", fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Current source: ${source.title}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = altQuery,
+                            onValueChange = { altQuery = it },
+                            label = { Text("Alternative Title") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            enabled = altQuery.isNotBlank() && !isSearchingAlt,
+                            onClick = { runAlternativeSearch(altQuery.trim()) }
+                        ) {
+                            Text(if (isSearchingAlt) "..." else "Search")
+                        }
+                    }
+
+                    Text(
+                        text = altStatus,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(altHits, key = { "${it.first.name}_${it.second.id}" }) { (altSource, altManga) ->
+                            Card(
+                                modifier = Modifier.fillMaxWidth().clickable {
+                                    altSearchJob?.cancel()
+                                    showAlternativesDialog = false
+                                    onReplaceManga(altManga, altSource)
+                                }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    MangaCoverImage(
+                                        coverUrl = altManga.coverUrl,
+                                        refererUrl = altManga.publicUrl,
+                                        contentDescription = altManga.title,
+                                        modifier = Modifier.width(48.dp).height(68.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = altManga.title,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "Source: ${altSource.title} (${altSource.locale.uppercase()})",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    Icon(
+                                        Icons.Rounded.SwapHoriz,
+                                        contentDescription = "Replace with this source",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        altSearchJob?.cancel()
+                        showAlternativesDialog = false
+                    }
+                ) {
+                    Text("Close")
+                }
+            }
+        )
+    }
+
 }
 
 private fun buildReaderColorFilter(
@@ -3755,6 +5391,7 @@ fun MangaPageImage(
     refererUrl: String,
     service: MangaService,
     contentScale: ContentScale,
+    appSettings: AppSettings,
     alignment: Alignment = Alignment.Center,
     colorFilter: ColorFilter? = null,
     modifier: Modifier = Modifier
@@ -3809,20 +5446,27 @@ fun MangaPageImage(
                 finalUrl
             }
             val isLocalFile = finalUrl.startsWith("file:", ignoreCase = true)
-            val request = remember(finalUrl, baseReferer, retryAttempt) {
-                if (isLocalFile) {
-                    ImageRequest.Builder(platformContext)
-                        .data(File(java.net.URI(finalUrl)))
-                        .size(Size.ORIGINAL)
-                        .build()
+            val effectiveUrl = remember(finalUrl, appSettings.imageProxyMode, appSettings.customImageProxyUrl, appSettings.dataSaverEnabled) {
+                if (isLocalFile) finalUrl else service.applyImageProxy(finalUrl, appSettings)
+            }
+            val use32BitColor = appSettings.trueColor32Bit && !appSettings.dataSaverEnabled
+            val targetSize = if (appSettings.dataSaverEnabled) Size(1080, 1920) else Size.ORIGINAL
+
+            val request = remember(effectiveUrl, baseReferer, retryAttempt, appSettings.dataSaverEnabled) {
+                val builder = if (isLocalFile) {
+                    ImageRequest.Builder(platformContext).data(File(java.net.URI(effectiveUrl)))
                 } else {
                     ImageRequest.Builder(platformContext)
-                        .data(finalUrl)
-                        .size(Size.ORIGINAL)
+                        .data(effectiveUrl)
                         .httpHeaders(NetworkHeaders.Builder().set("Referer", baseReferer).build())
-                        .build()
                 }
+                builder
+                    .size(targetSize)
+                    .build()
             }
+
+
+
 
 
 
@@ -3843,7 +5487,7 @@ fun MangaPageImage(
                     contentScale = contentScale,
                     alignment = alignment,
                     colorFilter = colorFilter,
-                    filterQuality = FilterQuality.High,
+                    filterQuality = if (use32BitColor) FilterQuality.High else FilterQuality.Low,
                     onLoading = {
                         isImageLoading = true
                         imageLoadError = null
@@ -3856,7 +5500,7 @@ fun MangaPageImage(
                         isImageLoading = false
                         imageLoadError = state.result.throwable.message ?: "Unknown image error"
                     },
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize(),
                 )
 
                 if (isImageLoading) {
@@ -4452,12 +6096,21 @@ fun MangaReaderScreen(
     }
     // Chapter-scoped parallel preloader: never cancels mid-download when flipping pages rapidly!
     // Chapter-scoped preloader: yields to active visible page first, then gently buffers ahead
-    LaunchedEffect(pages, currentChapter.id, appSettings.preloadPagesCount) {
-        val preloadCount = appSettings.preloadPagesCount
+    LaunchedEffect(
+        pages,
+        currentChapter.id,
+        appSettings.preloadPagesCount,
+        appSettings.dataSaverEnabled,
+        appSettings.reduceOffscreenQuality,
+        appSettings.trueColor32Bit
+    ) {
+        val preloadCount = when {
+            appSettings.dataSaverEnabled -> appSettings.preloadPagesCount.coerceAtMost(2).coerceAtLeast(0)
+            else -> appSettings.preloadPagesCount
+        }
         if (pages.isEmpty() || preloadCount == 0) return@LaunchedEffect
 
-        // Let the visible page(s) load first without bandwidth or rate-limit contention!
-        delay(1500L)
+        delay(if (appSettings.dataSaverEnabled) 2500L else 1200L)
 
         val startIndex = (currentPageIndex + 1).coerceIn(0, pages.lastIndex)
         val endIndex = if (preloadCount < 0) {
@@ -4469,7 +6122,12 @@ fun MangaReaderScreen(
 
         val imageLoader = SingletonImageLoader.get(platformContext)
         val baseReferer = runCatching { service.getSourceBaseUrl(source) }.getOrDefault(manga.publicUrl)
-        val semaphore = Semaphore(permits = 2)
+        val offscreenSize = if (appSettings.reduceOffscreenQuality || appSettings.dataSaverEnabled) {
+            Size(800, 1280)
+        } else {
+            Size.ORIGINAL
+        }
+        val semaphore = Semaphore(permits = if (appSettings.dataSaverEnabled) 1 else 2)
 
         coroutineScope {
             (startIndex..endIndex).map { idx ->
@@ -4481,7 +6139,7 @@ fun MangaReaderScreen(
                             val resolvedUrl = service.resolvePageImageUrl(source, upcomingPage)
                             val prefetchRequest = ImageRequest.Builder(platformContext)
                                 .data(resolvedUrl)
-                                .size(Size.ORIGINAL)
+                                .size(offscreenSize)
                                 .httpHeaders(NetworkHeaders.Builder().set("Referer", baseReferer).build())
                                 .build()
                             imageLoader.execute(prefetchRequest)
@@ -4499,6 +6157,32 @@ fun MangaReaderScreen(
         zoomScale = 1f
         panOffset = Offset.Zero
         onProgressUpdated(currentChapter, currentPageIndex)
+    }
+    // Auto-sync chapter progress to AniList / MangaBaka on chapter completion
+    LaunchedEffect(currentChapter.id, activeAnchorIndex, pages.size) {
+        if (pages.isEmpty() || appSettings.incognitoMode) return@LaunchedEffect
+        val isChapterCompleted = activeAnchorIndex >= (pages.lastIndex - 1).coerceAtLeast(0)
+        if (!isChapterCompleted) return@LaunchedEffect
+
+        val chapterNum = extractChapterNumber(currentChapter.number, currentChapter.title).toInt()
+        if (chapterNum <= 0) return@LaunchedEffect
+
+        val bindings = userStore.getTrackedBindings(manga.id)
+        bindings.forEach { binding ->
+            if (chapterNum > binding.lastSyncedChapter) {
+                TrackerSyncService.updateProgress(
+                    binding = binding,
+                    chapterNumber = chapterNum,
+                    appSettings = appSettings,
+                    onSaveSettings = onSettingsChanged
+                )
+
+
+                    .onSuccess { updatedBinding ->
+                        userStore.saveTrackedBinding(manga.id, updatedBinding)
+                    }
+            }
+        }
     }
     LaunchedEffect(currentChapter.id) {
         isLoading = true
@@ -4533,11 +6217,15 @@ fun MangaReaderScreen(
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown) {
                     when {
-                        event.key == Key.F11 -> {
-                            onToggleFullscreen()
-                            true
+                        event.key == Key.Escape -> {
+                            if (!isFullscreen) {
+                                showControls = !showControls
+                                if (showControls) hudInteractionTick++
+                                true
+                            } else {
+                                false
+                            }
                         }
-
                         event.key == Key.H -> {
                             showControls = !showControls
                             if (showControls) hudInteractionTick++
@@ -4663,6 +6351,7 @@ fun MangaReaderScreen(
                                 source = source,
                                 refererUrl = manga.publicUrl,
                                 service = service,
+                                appSettings = appSettings,
                                 contentScale = ContentScale.FillWidth,
                                 colorFilter = activeColorFilter,
                                 modifier = Modifier.fillMaxWidth(webtoonWidthPercent)
@@ -4699,6 +6388,7 @@ fun MangaReaderScreen(
                             source = source,
                             refererUrl = manga.publicUrl,
                             service = service,
+                            appSettings = appSettings,
                             contentScale = ContentScale.Fit,
                             colorFilter = activeColorFilter,
                             modifier = Modifier.fillParentMaxHeight().widthIn(min = 500.dp)
@@ -4715,6 +6405,7 @@ fun MangaReaderScreen(
                         source = source,
                         refererUrl = manga.publicUrl,
                         service = service,
+                        appSettings = appSettings,
                         contentScale = fitMode.contentScale,
                         colorFilter = activeColorFilter,
                         modifier = Modifier.fillMaxSize().graphicsLayer {
@@ -4747,6 +6438,7 @@ fun MangaReaderScreen(
                                 source = source,
                                 refererUrl = manga.publicUrl,
                                 service = service,
+                                appSettings = appSettings,
                                 contentScale = fitMode.contentScale,
                                 colorFilter = activeColorFilter,
                                 alignment = Alignment.CenterEnd,
@@ -4761,6 +6453,7 @@ fun MangaReaderScreen(
                                 source = source,
                                 refererUrl = manga.publicUrl,
                                 service = service,
+                                appSettings = appSettings,
                                 contentScale = fitMode.contentScale,
                                 colorFilter = activeColorFilter,
                                 alignment = Alignment.CenterStart,
