@@ -24,12 +24,18 @@ dependencies {
 compose.desktop {
     application {
         mainClass = "com.kishore.kotatsu.MainKt"
-
+        jvmArgs("-splash:\$APPDIR/resources/splash.png")
+        tasks.withType<Jar> {
+            manifest {
+                attributes["SplashScreen-Image"] = "splash.png"
+            }
+        }
         buildTypes.release.proguard {
             isEnabled.set(false)
         }
 
         nativeDistributions {
+            appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))
             targetFormats(
                 TargetFormat.Msi,
                 TargetFormat.Exe,
@@ -37,7 +43,7 @@ compose.desktop {
                 TargetFormat.Rpm
             )
             packageName = "KotatsuDesktop"
-            packageVersion = "0.4.0"
+            packageVersion = "0.4.1"
 
             modules(
                 "java.base",

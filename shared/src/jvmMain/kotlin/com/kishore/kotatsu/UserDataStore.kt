@@ -215,6 +215,9 @@ data class AppSettings(
     val dohProvider: String = "CLOUDFLARE", // DISABLED, CLOUDFLARE, GOOGLE, ADGUARD, ZEROMS
     val imageProxyMode: String = "DISABLED", // DISABLED, WSRV_NL, CUSTOM
     val customImageProxyUrl: String = "",
+    val notifyAllTitles: Boolean = false,
+    val runInBackgroundTray: Boolean = true,
+    val launchOnStartupMinimized: Boolean = false,
 )
 
 
@@ -827,6 +830,29 @@ class UserDataStore {
         )
         saveToDisk()
     }
+
+    fun getNewChaptersCount(mangaId: Long): Int {
+        val favCount = currentData.favorites.find { it.id == mangaId }?.newChaptersCount ?: 0
+        val cacheCount = currentData.cachedDetails[mangaId]?.newChaptersCount ?: 0
+        return maxOf(favCount, cacheCount)
+    }
+
+    fun getWatchedTitlesForUpdateCheck(includeAllTitles: Boolean): List<SavedManga> {
+        val watchedFavs = if (includeAllTitles) {
+            currentData.favorites
+        } else {
+            currentData.favorites.filter { it.notifyOnUpdates }
+        }
+        if (!includeAllTitles) return watchedFavs
+
+        // Combine Favorites + History without duplicate manga IDs
+        val seenIds = watchedFavs.map { it.id }.toMutableSet()
+        val extraFromHistory = currentData.history
+            .map { it.manga }
+            .filter { seenIds.add(it.id) }
+        return watchedFavs + extraFromHistory
+    }
+
 
 
 

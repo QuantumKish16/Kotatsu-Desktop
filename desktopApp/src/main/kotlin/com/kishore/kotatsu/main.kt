@@ -1,5 +1,6 @@
 package com.kishore.kotatsu
 
+import androidx.compose.ui.window.Tray
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import okio.Path.Companion.toOkioPath
@@ -102,6 +103,7 @@ import java.io.File
 import java.time.LocalDate
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.milliseconds
+
 
 private enum class AppTab {
     HISTORY, FAVORITES, BROWSE, DOWNLOADS, STATISTICS, SETTINGS
@@ -403,11 +405,153 @@ private fun rememberIcoPainter(resourceName: String): Painter? {
 }
 
 
+@Composable
+private fun AppSplashScreen(
+    appIcon: Painter?,
+    statusText: String
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.padding(24.dp)
+        ) {
+            if (appIcon != null) {
+                Image(
+                    painter = appIcon,
+                    contentDescription = "Kotatsu Desktop Logo",
+                    modifier = Modifier
+                        .size(84.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                )
+            } else {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.size(84.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                            contentDescription = "Kotatsu Desktop Logo",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(44.dp)
+                        )
+                    }
+                }
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = "Kotatsu Desktop",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "v${AppUpdateChecker.CURRENT_VERSION}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            LinearProgressIndicator(
+                modifier = Modifier
+                    .width(220.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+            )
+
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.secondary
+            )
+        }
+    }
+}
+
+private fun startNativeSplashAnimation(): Thread? {
+    val splash = runCatching { java.awt.SplashScreen.getSplashScreen() }.getOrNull() ?: return null
+    return Thread {
+        val bounds = splash.bounds
+        val g = splash.createGraphics() ?: return@Thread
+        g.setRenderingHint(
+            java.awt.RenderingHints.KEY_ANTIALIASING,
+            java.awt.RenderingHints.VALUE_ANTIALIAS_ON
+        )
+        val barWidth = 220
+        val barHeight = 4
+        val barX = (bounds.width - barWidth) / 2
+        val barY = bounds.height - 28
+        var step = 0
+
+        try {
+            while (!Thread.currentThread().isInterrupted && splash.isVisible) {
+                // Track background
+                g.color = java.awt.Color(48, 50, 62)
+                g.fillRoundRect(barX, barY, barWidth, barHeight, 4, 4)
+
+                // Smooth sweeping indicator
+                val indicatorWidth = 70
+                val travel = barWidth - indicatorWidth
+                val phase = (step % 60) / 60.0
+                val eased = if (phase < 0.5) 2 * phase * phase else 1 - Math.pow(-2 * phase + 2, 2.0) / 2
+                val offsetX = (eased * travel).toInt()
+
+                g.color = java.awt.Color(130, 177, 255)
+                g.fillRoundRect(barX + offsetX, barY, indicatorWidth, barHeight, 4, 4)
+
+                splash.update()
+                step++
+                Thread.sleep(16L) // ~60 FPS animation
+            }
+        } catch (_: InterruptedException) {
+            // Normal exit when Compose window takes over
+        } finally {
+            g.dispose()
+        }
+    }.apply {
+        isDaemon = true
+        start()
+    }
+}
+
 
 
 fun main() = application {
-    val userStore = remember { UserDataStore() }
-    var appSettings by remember { mutableStateOf(userStore.getSettings()) }
+    val splashAnimThread = remember { startNativeSplashAnimation() }
+    var userStore by remember { mutableStateOf<UserDataStore?>(null) }
+    var preloadedService by remember { mutableStateOf<MangaService?>(null) }
+    var appSettings by remember { mutableStateOf(AppSettings()) }
+    var startupStatus by remember { mutableStateOf("Loading library & settings...") }
+    var isWindowVisible by remember { mutableStateOf(true) }
+
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val loadedStore = UserDataStore()
+            val loadedSettings = loadedStore.getSettings()
+            userStore = loadedStore
+            appSettings = loadedSettings
+
+            startupStatus = "Initializing manga sources..."
+            val loadedService = MangaService().apply {
+                applyNetworkSettings(loadedSettings)
+            }
+            preloadedService = loadedService
+        }
+        delay(250L) // Brief smooth transition so the splash doesn't flash abruptly
+    }
+
     val windowState = rememberWindowState(
         width = 1280.dp,
         height = 820.dp
@@ -426,8 +570,29 @@ fun main() = application {
         }
     }
 
+    if (appSettings.runInBackgroundTray) {
+        Tray(
+            icon = appIcon ?: painterResource("app_icon.ico"),
+            tooltip = "Kotatsu Desktop (Background Updates Active)",
+            onAction = { isWindowVisible = true },
+            menu = {
+                Item("Open Kotatsu Desktop", onClick = { isWindowVisible = true })
+                Separator()
+                Item("Quit Completely", onClick = ::exitApplication)
+            }
+        )
+    }
+
+
     Window(
-        onCloseRequest = ::exitApplication,
+        visible = isWindowVisible,
+        onCloseRequest = {
+            if (appSettings.runInBackgroundTray) {
+                isWindowVisible = false
+            } else {
+                exitApplication()
+            }
+        },
         state = windowState,
         undecorated = true,
         icon = appIcon,
@@ -506,6 +671,12 @@ fun main() = application {
                     .focusable(),
                 color = MaterialTheme.colorScheme.background
             ) {
+                LaunchedEffect(Unit) {
+                    withFrameNanos { } // Wait until Compose renders frame 1
+                    splashAnimThread?.interrupt()
+                    runCatching { java.awt.SplashScreen.getSplashScreen()?.close() }
+                }
+
                 Column(modifier = Modifier.fillMaxSize()) {
                     // Custom Dark Title Bar (shown in windowed mode; hidden in borderless fullscreen)
                     if (!isBorderlessFullscreen) {
@@ -552,7 +723,9 @@ fun main() = application {
                                     Icon(Icons.Rounded.Fullscreen, contentDescription = "Fullscreen (F11)", modifier = Modifier.size(16.dp))
                                 }
                                 IconButton(
-                                    onClick = ::exitApplication,
+                                    onClick = {
+                                        if (appSettings.runInBackgroundTray) isWindowVisible = false else exitApplication()
+                                    },
                                     modifier = Modifier.size(28.dp)
                                 ) {
                                     Icon(Icons.Rounded.Close, contentDescription = "Close", modifier = Modifier.size(16.dp))
@@ -602,18 +775,37 @@ fun main() = application {
                         }
                     }
 
+
+
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        KotatsuApp(
-                            userStore = userStore,
-                            appSettings = appSettings,
-                            isFullscreen = isBorderlessFullscreen,
-                            onToggleFullscreen = { toggleBorderlessFullscreen() },
-                            onSettingsChanged = { updated ->
-                                userStore.updateSettings(updated)
-                                appSettings = updated
+                        val readyStore = userStore
+                        val readyService = preloadedService
+                        androidx.compose.animation.Crossfade(
+                            targetState = readyStore != null && readyService != null,
+                            animationSpec = androidx.compose.animation.core.tween(durationMillis = 220),
+                            label = "StartupCrossfade"
+                        ) { isReady ->
+                            if (!isReady) {
+                                AppSplashScreen(
+                                    appIcon = appIcon,
+                                    statusText = startupStatus
+                                )
+                            } else {
+                                KotatsuApp(
+                                    userStore = readyStore!!,
+                                    preloadedService = readyService!!,
+                                    appSettings = appSettings,
+                                    isFullscreen = isBorderlessFullscreen,
+                                    onToggleFullscreen = { toggleBorderlessFullscreen() },
+                                    onSettingsChanged = { updated ->
+                                        readyStore.updateSettings(updated)
+                                        appSettings = updated
+                                    }
+                                )
                             }
-                        )
+                        }
                     }
+                }
                 }
                 if (showAppUpdateDialog && availableAppUpdate != null) {
                     val update = availableAppUpdate!!
@@ -659,7 +851,7 @@ fun main() = application {
                                 TextButton(
                                     onClick = {
                                         val updated = appSettings.copy(skippedAppVersion = update.versionTag)
-                                        userStore.updateSettings(updated)
+                                        userStore?.updateSettings(updated)
                                         appSettings = updated
                                         availableAppUpdate = null
                                         showAppUpdateDialog = false
@@ -677,20 +869,22 @@ fun main() = application {
 
                 }
             }
-        }
-    }
+
+}
+
 
 
 @OptIn(DirectParsersAccess::class)
 @Composable
 fun KotatsuApp(
     userStore: UserDataStore,
+    preloadedService: MangaService = remember { MangaService() },
     appSettings: AppSettings,
     onSettingsChanged: (AppSettings) -> Unit,
     isFullscreen: Boolean = false,
     onToggleFullscreen: () -> Unit = {}
 ) {
-    val service = remember { MangaService() }
+    val service = preloadedService
     LaunchedEffect(
         appSettings.proxyEnabled,
         appSettings.proxyType,
@@ -746,10 +940,12 @@ fun KotatsuApp(
     LaunchedEffect(
         appSettings.autoCheckUpdatesEnabled,
         appSettings.updateCheckIntervalHours,
-        favoritesList.size
+        appSettings.notifyAllTitles,
+        favoritesList,
+        historyList
     ) {
-        val watchedFavorites = favoritesList.filter { it.notifyOnUpdates }
-        if (!appSettings.autoCheckUpdatesEnabled || watchedFavorites.isEmpty()) return@LaunchedEffect
+        val watchedTitles = userStore.getWatchedTitlesForUpdateCheck(appSettings.notifyAllTitles)
+        if (!appSettings.autoCheckUpdatesEnabled || watchedTitles.isEmpty()) return@LaunchedEffect
 
         val intervalMillis = appSettings.updateCheckIntervalHours.coerceAtLeast(1) * 3_600_000L
         while (true) {
@@ -758,8 +954,9 @@ fun KotatsuApp(
                 val updatedTitles = mutableListOf<String>()
                 var totalNewChapters = 0
 
-                service.checkFavoritesForUpdates(watchedFavorites).collect { result ->
-                    val freshChapters = result.freshDetails.chapters.orEmpty()
+                service.checkFavoritesForUpdates(watchedTitles).collect { result ->
+
+                val freshChapters = result.freshDetails.chapters.orEmpty()
                     val latestCount = freshChapters.size
                     val newlyDetected = userStore.updateCachedDetails(
                         manga = result.freshDetails,
@@ -809,6 +1006,7 @@ fun KotatsuApp(
     }
 
     LaunchedEffect(Unit) {
+        delay(2000L) // Let History UI & cover thumbnails render first
         userStore.runPeriodicBackupIfDue(appSettings) { updated ->
             onSettingsChanged(updated)
         }
@@ -826,6 +1024,7 @@ fun KotatsuApp(
                 }
         }
     }
+
 
 
 
@@ -2056,7 +2255,7 @@ fun SettingsScreen(
                                     onClick = {
                                         settingsScope.launch {
                                             isCheckingNow = true
-                                            val favs = userStore.getFavorites()
+                                            val favs = userStore.getWatchedTitlesForUpdateCheck(appSettings.notifyAllTitles)
                                             var foundTotal = 0
                                             statusMessage = "Checking ${favs.size} favorite(s)..."
                                             service.checkFavoritesForUpdates(favs).collect { res ->
@@ -2087,9 +2286,78 @@ fun SettingsScreen(
                                         }
                                     }
                                 ) {
-                                    Text(if (isCheckingNow) "Checking..." else "Check Favorites Now")
+                                    Text(if (isCheckingNow) "Checking..." else "Check for Updates Now")
                                 }
                             }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Check All Titles (Favorites & History)", style = MaterialTheme.typography.bodyLarge)
+                                    Text(
+                                        if (appSettings.notifyAllTitles) "Scans every manga in both Favorites and Reading History"
+                                        else "Only scans titles with notifications enabled",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                                Switch(
+                                    checked = appSettings.notifyAllTitles,
+                                    onCheckedChange = { onSettingsChanged(appSettings.copy(notifyAllTitles = it)) }
+                                )
+                            }
+
+                            HorizontalDivider()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Keep Running in System Tray on Close", style = MaterialTheme.typography.bodyLarge)
+                                    Text(
+                                        "Minimizes to the tray when closed so chapter & app update checks continue in the background",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                                Switch(
+                                    checked = appSettings.runInBackgroundTray,
+                                    onCheckedChange = { onSettingsChanged(appSettings.copy(runInBackgroundTray = it)) }
+                                )
+                            }
+
+                            HorizontalDivider()
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Start Minimized in Tray on Boot", style = MaterialTheme.typography.bodyLarge)
+                                    Text(
+                                        "Automatically starts Kotatsu Desktop silently in the background when you log in",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                                Switch(
+                                    checked = appSettings.launchOnStartupMinimized,
+                                    onCheckedChange = { enabled ->
+                                        runCatching { StartupManager.setAutoStartEnabled(enabled) }
+                                        onSettingsChanged(
+                                            appSettings.copy(
+                                                launchOnStartupMinimized = enabled,
+                                                runInBackgroundTray = if (enabled) true else appSettings.runInBackgroundTray
+                                            )
+                                        )
+                                    }
+                                )
+                            }
+
+
                         }
                     }
                 }
@@ -3653,9 +3921,11 @@ fun ReadingHistoryScreen(
                                                             }) {
                                                         Column(modifier = Modifier.padding(8.dp)) {
                                                             Box {
+                                                                val newCount = userStore.getNewChaptersCount(entry.manga.id)
                                                                 MangaCoverWithBadge(
                                                                     coverUrl = entry.manga.coverUrl,
                                                                     title = entry.manga.title,
+                                                                    newChaptersCount = newCount,
                                                                     isDownloaded = isDownloaded,
                                                                     progressFraction = if (cachedChapters.isNotEmpty()) progress else null,
                                                                     modifier = Modifier.fillMaxWidth().aspectRatio(0.68f).clip(RoundedCornerShape(8.dp))
@@ -3738,9 +4008,11 @@ fun ReadingHistoryScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Box {
+                                                val newCount = userStore.getNewChaptersCount(entry.manga.id)
                                                 MangaCoverWithBadge(
                                                     coverUrl = entry.manga.coverUrl,
                                                     title = entry.manga.title,
+                                                    newChaptersCount = newCount,
                                                     isDownloaded = isDownloaded,
                                                     progressFraction = if (cachedChapters.isNotEmpty()) progress else null,
                                                     modifier = Modifier.width(65.dp).height(95.dp).clip(RoundedCornerShape(8.dp))
@@ -4474,6 +4746,15 @@ private fun HistoryItemContextMenu(
                 onDismiss()
                 onOpen()
             })
+        DropdownMenuItem(
+            leadingIcon = { Icon(Icons.Rounded.DoneAll, contentDescription = null) },
+            text = { Text("Clear NEW Badge") },
+            onClick = {
+                userStore.clearFavoriteNewChapterBadge(entry.manga.id)
+                onDataChanged()
+                onDismiss()
+            }
+        )
         DropdownMenuItem(leadingIcon = {
             Icon(
                 if (isFav) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder, contentDescription = null
