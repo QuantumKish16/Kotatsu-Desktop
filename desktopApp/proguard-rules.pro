@@ -1,9 +1,8 @@
 -dontwarn **
 -dontnote **
 -ignorewarnings
+-dontoptimize
 -dontobfuscate
--optimizations !code/simplification/arithmetic,!code/simplification/cast,!field/*,!class/merging/*
--optimizationpasses 2
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,Exceptions
 
 # 1. Keep App Entry Point
