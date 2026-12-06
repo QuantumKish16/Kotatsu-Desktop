@@ -1,0 +1,40 @@
+app-id: io.github.quantumkish16.KotatsuDesktop
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+command: kotatsu-desktop
+
+finish-args:
+  - --share=ipc
+  - --socket=x11
+  - --socket=wayland
+  - --device=dri
+  - --share=network
+  - --filesystem=home
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+
+modules:
+  - name: kotatsu-desktop
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/kotatsu-desktop /app/bin /app/share/icons/hicolor/256x256/apps /app/share/applications
+      - cp -r app/* /app/kotatsu-desktop/
+      - ln -s /app/kotatsu-desktop/bin/kotatsu-desktop /app/bin/kotatsu-desktop
+      - install -Dm644 app_icon.png /app/share/icons/hicolor/256x256/apps/io.github.quantumkish16.KotatsuDesktop.png
+      - |
+        cat << 'EOF' > /app/share/applications/io.github.quantumkish16.KotatsuDesktop.desktop
+        [Desktop Entry]
+        Name=Kotatsu Desktop
+        Comment=Native desktop manga reader
+        Exec=kotatsu-desktop
+        Icon=io.github.quantumkish16.KotatsuDesktop
+        Type=Application
+        Categories=Graphics;Viewer;
+        Terminal=false
+        EOF
+    sources:
+      - type: dir
+        path: ../desktopApp/build/compose/binaries/main-release/app
+      - type: file
+        path: ../desktopApp/src/main/resources/app_icon.png

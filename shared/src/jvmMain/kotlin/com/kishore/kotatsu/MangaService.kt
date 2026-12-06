@@ -293,28 +293,80 @@ class MangaService {
     )
     @OptIn(DirectParsersAccess::class)
     fun checkFavoritesForUpdates(
-        favorites: List<SavedManga>
+        favorites: List<SavedManga>,
+        onProgress: ((checked: Int, total: Int) -> Unit)? = null
     ): Flow<MangaUpdateResult> = channelFlow {
-        val semaphore = Semaphore(permits = 5)
-        for (saved in favorites) {
-            val source = runCatching { MangaParserSource.valueOf(saved.sourceName) }.getOrNull() ?: continue
-            val stubManga = saved.toKotatsuManga() ?: continue
-            launch(Dispatchers.IO) {
-                semaphore.withPermit {
-                    try {
-                        val fresh = withTimeoutOrNull(10_000L.milliseconds) {
-                            getMangaDetails(source, stubManga)
+        if (favorites.isEmpty()) return@channelFlow
+
+        val total = favorites.size
+        val checkedCount = java.util.concurrent.atomic.AtomicInteger(0)
+
+        // Group by sourceName so requests to the same site are spaced out while different sources run in parallel
+        val bySource = favorites.groupBy { it.sourceName }
+        val semaphore = Semaphore(permits = 4) // Max 4 sources at once
+
+        kotlinx.coroutines.coroutineScope {
+            bySource.forEach { (sourceName, sourceMangaList) ->
+                launch(Dispatchers.IO) {
+                    semaphore.withPermit {
+                        val source = runCatching { MangaParserSource.valueOf(sourceName) }.getOrNull()
+                        if (source == null) {
+                            sourceMangaList.forEach { onProgress?.invoke(checkedCount.incrementAndGet(), total) }
+                            return@withPermit
                         }
-                        if (fresh != null) {
-                            send(MangaUpdateResult(saved, fresh, source))
+
+                        for ((index, saved) in sourceMangaList.withIndex()) {
+                            // Polite cooldown between consecutive requests to the SAME domain
+                            if (index > 0) kotlinx.coroutines.delay(750L)
+
+                            val outcome = runCatching {
+                                val stubManga = Manga(
+                                    id = saved.id,
+                                    title = saved.title,
+                                    altTitles = emptySet(),
+                                    url = saved.url,
+                                    publicUrl = saved.publicUrl,
+                                    rating = -1f,
+                                    contentRating = ContentRating.SAFE,
+                                    coverUrl = saved.coverUrl,
+                                    tags = emptySet(),
+                                    state = null,
+                                    authors = emptySet(),
+                                    largeCoverUrl = null,
+                                    description = null,
+                                    chapters = null,
+                                    source = source
+                                )
+                                getMangaDetails(source, stubManga)
+                            }
+
+                            outcome.onSuccess { freshDetails ->
+                                send(
+                                    MangaUpdateResult(
+                                        savedManga = saved,
+                                        freshDetails = freshDetails,
+                                        source = source
+                                    )
+                                )
+                            }.onFailure { err ->
+                                // If this domain returns HTTP 429 (Too Many Requests), stop hitting it for the rest of this scan
+                                if (err.message?.contains("429") == true) {
+                                    val remaining = sourceMangaList.size - index
+                                    repeat(remaining) {
+                                        onProgress?.invoke(checkedCount.incrementAndGet(), total)
+                                    }
+                                    return@withPermit
+                                }
+                            }
+
+                            onProgress?.invoke(checkedCount.incrementAndGet(), total)
                         }
-                    } catch (_: Exception) {
-                        ensureActive()
                     }
                 }
             }
         }
     }
+
     @OptIn(DirectParsersAccess::class)
     suspend fun testMangaDexConnection(): Result<String> = withContext(Dispatchers.IO) {
         runCatching {

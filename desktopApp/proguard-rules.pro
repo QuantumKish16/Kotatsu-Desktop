@@ -1,7 +1,9 @@
 -dontwarn **
+-dontnote **
 -ignorewarnings
--dontoptimize
 -dontobfuscate
+-optimizations !code/simplification/arithmetic,!code/simplification/cast,!field/*,!class/merging/*
+-optimizationpasses 2
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,Exceptions
 
 # 1. Keep App Entry Point
@@ -9,8 +11,9 @@
     public static void main(java.lang.String[]);
 }
 
-# 2. Keep Compose Runtime & UI internals intact (fixes ComposableLambdaKt NoSuchMethodError!)
--keep class androidx.compose.** { *; }
+# 2. Keep Compose Runtime & Skiko JNI bindings
+-keep class androidx.compose.runtime.** { *; }
+-keep class org.jetbrains.skiko.** { *; }
 
 # 3. Keep Kotlin Metadata & Coroutines
 -keep class kotlin.Metadata { *; }

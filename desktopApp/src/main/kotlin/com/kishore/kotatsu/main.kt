@@ -1,6 +1,7 @@
 package com.kishore.kotatsu
 
 import androidx.compose.ui.window.Tray
+import org.koitharu.kotatsu.parsers.model.ContentRating
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import okio.Path.Companion.toOkioPath
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.automirrored.rounded.*
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -62,7 +64,6 @@ import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -96,12 +97,14 @@ import java.awt.Frame
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.time.LocalDate
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.pow
 import kotlin.time.Duration.Companion.milliseconds
 
 
@@ -127,22 +130,6 @@ private enum class ReaderFitMode(val label: String, val contentScale: ContentSca
     FIT_SCREEN("Fit Screen", ContentScale.Fit),
     FIT_WIDTH("Fit Width", ContentScale.FillWidth),
     ORIGINAL("Original Size", ContentScale.None)
-}
-
-private fun calculateMangaProgress(
-    totalChapters: Int,
-    readChapterIds: Set<Long>,
-    lastChapterId: Long?,
-    orderedChapterIds: List<Long>
-): Pair<Int, Float> {
-    if (totalChapters <= 0) return 0 to 0f
-    val reachedCount = if (lastChapterId != null) {
-        val idx = orderedChapterIds.indexOf(lastChapterId)
-        if (idx >= 0) idx + 1 else 0
-    } else 0
-    val effectiveRead = maxOf(readChapterIds.size, reachedCount).coerceIn(0, totalChapters)
-    val fraction = (effectiveRead.toFloat() / totalChapters.toFloat()).coerceIn(0f, 1f)
-    return effectiveRead to fraction
 }
 
 private fun extractChapterNumber(number: Float, title: String?): Float {
@@ -348,7 +335,7 @@ private fun CoverProgressBadge(
 }
 
 @Composable
-private fun rememberIcoPainter(resourceName: String): Painter? {
+private fun rememberIcoPainter(resourceName: String = "app_icon.ico"): Painter? {
     return remember(resourceName) {
         runCatching {
             val bytes = (Thread.currentThread().contextClassLoader?.getResourceAsStream(resourceName)
@@ -505,7 +492,7 @@ private fun startNativeSplashAnimation(): Thread? {
                 val indicatorWidth = 70
                 val travel = barWidth - indicatorWidth
                 val phase = (step % 60) / 60.0
-                val eased = if (phase < 0.5) 2 * phase * phase else 1 - Math.pow(-2 * phase + 2, 2.0) / 2
+                val eased = if (phase < 0.5) 2 * phase * phase else 1 - (-2 * phase + 2).pow(2.0) / 2
                 val offsetX = (eased * travel).toInt()
 
                 g.color = java.awt.Color(130, 177, 255)
@@ -523,6 +510,45 @@ private fun startNativeSplashAnimation(): Thread? {
     }.apply {
         isDaemon = true
         start()
+    }
+}
+
+@Composable
+private fun rememberVisibleScrollbarStyle(): androidx.compose.foundation.ScrollbarStyle {
+    val unhover = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+    val hover = MaterialTheme.colorScheme.primary.copy(alpha = 0.90f)
+    return remember(unhover, hover) {
+        androidx.compose.foundation.ScrollbarStyle(
+            minimalHeight = 24.dp,
+            thickness = 8.dp,
+            shape = RoundedCornerShape(4.dp),
+            hoverDurationMillis = 300,
+            unhoverColor = unhover,
+            hoverColor = hover
+        )
+    }
+}
+
+fun Modifier.horizontalMouseWheelScroll(
+    scrollState: androidx.compose.foundation.lazy.LazyListState
+): Modifier = composed {
+    val scope = rememberCoroutineScope()
+    this.pointerInput(scrollState) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent()
+                if (event.type == PointerEventType.Scroll) {
+                    val delta = event.changes.firstOrNull()?.scrollDelta ?: Offset.Zero
+                    val move = if (kotlin.math.abs(delta.x) > kotlin.math.abs(delta.y)) delta.x else delta.y
+                    if (move != 0f) {
+                        scope.launch {
+                            scrollState.scrollBy(move * 65f)
+                        }
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -549,7 +575,7 @@ fun main() = application {
             }
             preloadedService = loadedService
         }
-        delay(250L) // Brief smooth transition so the splash doesn't flash abruptly
+        delay(250L.milliseconds) // Brief smooth transition so the splash doesn't flash abruptly
     }
 
     val windowState = rememberWindowState(
@@ -571,8 +597,9 @@ fun main() = application {
     }
 
     if (appSettings.runInBackgroundTray) {
+        val fallbackTrayIcon = androidx.compose.ui.graphics.vector.rememberVectorPainter(Icons.AutoMirrored.Rounded.MenuBook)
         Tray(
-            icon = appIcon ?: painterResource("app_icon.ico"),
+            icon = appIcon ?: fallbackTrayIcon,
             tooltip = "Kotatsu Desktop (Background Updates Active)",
             onAction = { isWindowVisible = true },
             menu = {
@@ -632,6 +659,7 @@ fun main() = application {
         }
 
 
+
         DisposableEffect(isBorderlessFullscreen) {
             val dispatcher = java.awt.KeyEventDispatcher { e ->
                 if (e.id == java.awt.event.KeyEvent.KEY_PRESSED) {
@@ -677,62 +705,77 @@ fun main() = application {
                     runCatching { java.awt.SplashScreen.getSplashScreen()?.close() }
                 }
 
-                Column(modifier = Modifier.fillMaxSize()) {
-                    // Custom Dark Title Bar (shown in windowed mode; hidden in borderless fullscreen)
-                    if (!isBorderlessFullscreen) {
-                        WindowDraggableArea {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(34.dp)
-                                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                                    .padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (appIcon != null) {
-                                    Image(
-                                        painter = appIcon,
-                                        contentDescription = "Kotatsu Logo",
-                                        modifier = Modifier.size(18.dp).clip(RoundedCornerShape(4.dp))
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        // Custom Dark Title Bar
+                        if (!isBorderlessFullscreen) {
+                            WindowDraggableArea {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(34.dp)
+                                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                                        .padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (appIcon != null) {
+                                        Image(
+                                            painter = appIcon,
+                                            contentDescription = "Kotatsu Logo",
+                                            modifier = Modifier.size(18.dp).clip(RoundedCornerShape(4.dp))
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                                            contentDescription = "Kotatsu Logo",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = "Kotatsu Desktop",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f)
                                     )
-                                }else {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.MenuBook,
-                                        contentDescription = "Kotatsu Logo",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                Text(
-                                    text = "Kotatsu Desktop",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(
-                                    onClick = { windowState.isMinimized = true },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Remove, contentDescription = "Minimize", modifier = Modifier.size(16.dp))
-                                }
-                                IconButton(
-                                    onClick = { toggleBorderlessFullscreen() },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Fullscreen, contentDescription = "Fullscreen (F11)", modifier = Modifier.size(16.dp))
-                                }
-                                IconButton(
-                                    onClick = {
-                                        if (appSettings.runInBackgroundTray) isWindowVisible = false else exitApplication()
-                                    },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Close", modifier = Modifier.size(16.dp))
+                                    IconButton(
+                                        onClick = { windowState.isMinimized = true },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Remove, contentDescription = "Minimize", modifier = Modifier.size(16.dp))
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            windowState.placement = if (windowState.placement == WindowPlacement.Maximized) {
+                                                WindowPlacement.Floating
+                                            } else {
+                                                WindowPlacement.Maximized
+                                            }
+                                        },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (windowState.placement == WindowPlacement.Maximized) {
+                                                Icons.Rounded.FilterNone
+                                            } else {
+                                                Icons.Rounded.CropSquare
+                                            },
+                                            contentDescription = if (windowState.placement == WindowPlacement.Maximized) "Restore" else "Maximize",
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            if (appSettings.runInBackgroundTray) isWindowVisible = false else exitApplication()
+                                        },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Close", modifier = Modifier.size(16.dp))
+                                    }
                                 }
                             }
                         }
-                    }
 
                     availableAppUpdate?.let { update ->
                         Surface(
@@ -805,6 +848,100 @@ fun main() = application {
                             }
                         }
                     }
+
+                    }
+                    // Edge & Corner Resize Handles when floating (not maximized/fullscreen)
+                    if (windowState.placement == WindowPlacement.Floating) {
+                        val edgeSize = 7.dp
+                        val minW = 720.dp
+                        val minH = 520.dp
+
+                        // Right edge
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .fillMaxHeight()
+                                .width(edgeSize)
+                                .pointerInput(Unit) {
+                                    detectDragGestures { change, dragAmount ->
+                                        change.consume()
+                                        val newW = (windowState.size.width + dragAmount.x.toDp()).coerceAtLeast(minW)
+                                        windowState.size = windowState.size.copy(width = newW)
+                                    }
+                                }
+                        )
+                        // Bottom edge
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(edgeSize)
+                                .pointerInput(Unit) {
+                                    detectDragGestures { change, dragAmount ->
+                                        change.consume()
+                                        val newH = (windowState.size.height + dragAmount.y.toDp()).coerceAtLeast(minH)
+                                        windowState.size = windowState.size.copy(height = newH)
+                                    }
+                                }
+                        )
+                        // Bottom-Right corner
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(14.dp)
+                                .pointerInput(Unit) {
+                                    detectDragGestures { change, dragAmount ->
+                                        change.consume()
+                                        val newW = (windowState.size.width + dragAmount.x.toDp()).coerceAtLeast(minW)
+                                        val newH = (windowState.size.height + dragAmount.y.toDp()).coerceAtLeast(minH)
+                                        windowState.size = androidx.compose.ui.unit.DpSize(newW, newH)
+                                    }
+                                }
+                        )
+                        // Left edge
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .fillMaxHeight()
+                                .width(edgeSize)
+                                .pointerInput(Unit) {
+                                    detectDragGestures { change, dragAmount ->
+                                        change.consume()
+                                        val dx = dragAmount.x.toDp()
+                                        val newW = (windowState.size.width - dx).coerceAtLeast(minW)
+                                        if (newW > minW) {
+                                            windowState.size = windowState.size.copy(width = newW)
+                                            windowState.position = androidx.compose.ui.window.WindowPosition(
+                                                x = windowState.position.x + dx,
+                                                y = windowState.position.y
+                                            )
+                                        }
+                                    }
+                                }
+                        )
+//                        // Top edge
+//                        Box(
+//                            modifier = Modifier
+//                                .align(Alignment.TopCenter)
+//                                .fillMaxWidth()
+//                                .height(edgeSize)
+//                                .pointerInput(Unit) {
+//                                    detectDragGestures { change, dragAmount ->
+//                                        change.consume()
+//                                        val dy = dragAmount.y.toDp()
+//                                        val newH = (windowState.size.height - dy).coerceAtLeast(minH)
+//                                        if (newH > minH) {
+//                                            windowState.size = windowState.size.copy(height = newH)
+//                                            windowState.position = androidx.compose.ui.window.WindowPosition(
+//                                                x = windowState.position.x,
+//                                                y = windowState.position.y + dy
+//                                            )
+//                                        }
+//                                    }
+//                                }
+//                        )
+                    }
+
                 }
                 }
                 if (showAppUpdateDialog && availableAppUpdate != null) {
@@ -884,7 +1021,6 @@ fun KotatsuApp(
     isFullscreen: Boolean = false,
     onToggleFullscreen: () -> Unit = {}
 ) {
-    val service = preloadedService
     LaunchedEffect(
         appSettings.proxyEnabled,
         appSettings.proxyType,
@@ -893,16 +1029,16 @@ fun KotatsuApp(
         appSettings.mangadexClearanceCookie,
         appSettings.dohProvider
     ) {
-        service.applyNetworkSettings(appSettings)
+        preloadedService.applyNetworkSettings(appSettings)
     }
-    val downloadManager = remember { ChapterDownloadManager(service) }
+    val downloadManager = remember { ChapterDownloadManager(preloadedService) }
 
 
     setSingletonImageLoaderFactory { context ->
         val cacheDir = File(System.getProperty("user.home"), ".kotatsu-desktop/image_cache").apply { mkdirs() }
         ImageLoader.Builder(context)
             .components {
-                add(OkHttpNetworkFetcherFactory(callFactory = { service.httpClient }))
+                add(OkHttpNetworkFetcherFactory(callFactory = { preloadedService.httpClient }))
             }
             .memoryCache {
                 MemoryCache.Builder()
@@ -954,7 +1090,7 @@ fun KotatsuApp(
                 val updatedTitles = mutableListOf<String>()
                 var totalNewChapters = 0
 
-                service.checkFavoritesForUpdates(watchedTitles).collect { result ->
+                preloadedService.checkFavoritesForUpdates(watchedTitles).collect { result ->
 
                 val freshChapters = result.freshDetails.chapters.orEmpty()
                     val latestCount = freshChapters.size
@@ -1006,7 +1142,7 @@ fun KotatsuApp(
     }
 
     LaunchedEffect(Unit) {
-        delay(2000L) // Let History UI & cover thumbnails render first
+        delay(2000L.milliseconds) // Let History UI & cover thumbnails render first
         userStore.runPeriodicBackupIfDue(appSettings) { updated ->
             onSettingsChanged(updated)
         }
@@ -1056,7 +1192,7 @@ fun KotatsuApp(
                     activeTab = AppTab.SETTINGS
                 },
                 source = currentPair.second,
-                service = service,
+                service = preloadedService,
                 downloadManager = downloadManager,
                 onProgressUpdated = { chapter, pageIdx ->
                     // Respect Incognito Mode: do not record history when active
@@ -1079,7 +1215,7 @@ fun KotatsuApp(
             MangaDetailsScreen(
                 initialManga = currentPair.first,
                 source = currentPair.second,
-                service = service,
+                service = preloadedService,
                 userStore = userStore,
                 appSettings = appSettings,
                 onSettingsChanged = onSettingsChanged,
@@ -1174,12 +1310,6 @@ fun KotatsuApp(
                     )
 
                     Spacer(modifier = Modifier.height(12.dp))
-
-                    val totalUnreadFavorites = remember(favoritesList) {
-                        favoritesList.sumOf { fav ->
-                            maxOf(fav.newChaptersCount, userStore.getCachedDetails(fav.id)?.newChaptersCount ?: 0)
-                        }
-                    }
 
 
                 }
@@ -1321,6 +1451,7 @@ fun KotatsuApp(
                             history = historyList,
                             isCompactGrid = appSettings.compactGrid,
                             userStore = userStore,
+                            service = preloadedService,
                             downloadManager = downloadManager,
                             onDataChanged = { refreshUserData() },
                             onOpenEntry = { entry ->
@@ -1336,7 +1467,7 @@ fun KotatsuApp(
                             emptyMessage = "No favorites yet. Search a manga above and click 'Add to Favorites'!",
                             items = favoritesList,
                             isCompactGrid = appSettings.compactGrid,
-                            service = service,
+                            service = preloadedService,
                             userStore = userStore,
                             downloadManager = downloadManager,
                             onDataChanged = { refreshUserData() },
@@ -1349,7 +1480,7 @@ fun KotatsuApp(
                             })
 
                         AppTab.BROWSE -> MangaSearchScreen(
-                            service = service,
+                            service = preloadedService,
                             appSettings = appSettings,
                             onSettingsChanged = onSettingsChanged,
                             searchQuery = globalSearchQuery,
@@ -1368,7 +1499,7 @@ fun KotatsuApp(
                         AppTab.SETTINGS -> SettingsScreen(
                             appSettings = appSettings,
                             userStore = userStore,
-                            service = service,
+                            service = preloadedService,
                             downloadManager = downloadManager,
                             onSettingsChanged = onSettingsChanged,
                             onDataRestoredOrCleared = { refreshUserData() }
@@ -2459,7 +2590,7 @@ fun SettingsScreen(
                                         "DISABLED" to "Disabled",
                                         "CLOUDFLARE" to "Cloudflare (1.1.1.1)",
                                         "GOOGLE" to "Google (8.8.8.8)",
-                                        "ADGUARD" to "AdGuard",
+                                        "AD GUARD" to "AdGuard",
                                         "ZEROMS" to "0ms"
                                     ).forEach { (id, label) ->
                                         FilterChip(
@@ -3056,7 +3187,9 @@ fun MangaSearchScreen(
     var selectedTypeFilter by remember { mutableStateOf("ALL") } // ALL, MANGA, COMICS, MANHWA, MANHUA, NSFW
     var selectedGenreName by remember { mutableStateOf<String?>(null) }
     var filterOptions by remember { mutableStateOf<MangaListFilterOptions?>(null) }
-    val effectiveHideNsfw = if (selectedTypeFilter == "NSFW") false else hideNsfw
+    val effectiveHideNsfw = if (selectedTypeFilter == "NSFW") {
+        false
+    } else hideNsfw
     val availableSources = remember(selectedLanguage, effectiveHideNsfw, selectedTypeFilter, appSettings.enableAllSources, appSettings.disabledSourceNames) {
         service.getFilteredSources(language = selectedLanguage, hideNsfw = effectiveHideNsfw)
             .filter { src ->
@@ -3257,7 +3390,9 @@ fun MangaSearchScreen(
             Column(modifier = Modifier.fillMaxWidth()) {
                 LazyRow(
                     state = sourcesListState,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalMouseWheelScroll(sourcesListState),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -3277,8 +3412,9 @@ fun MangaSearchScreen(
                 }
                 HorizontalScrollbar(
                     adapter = rememberScrollbarAdapter(sourcesListState),
+                    style = rememberVisibleScrollbarStyle(),
                     interactionSource = remember { MutableInteractionSource() },
-                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
                 )
             }
         }
@@ -3301,7 +3437,9 @@ fun MangaSearchScreen(
         Column(modifier = Modifier.fillMaxWidth()) {
             LazyRow(
                 state = genresListState,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalMouseWheelScroll(genresListState),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -3339,8 +3477,9 @@ fun MangaSearchScreen(
             }
             HorizontalScrollbar(
                 adapter = rememberScrollbarAdapter(genresListState),
+                style = rememberVisibleScrollbarStyle(),
                 interactionSource = remember { MutableInteractionSource() },
-                modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
             )
         }
         Spacer(modifier = Modifier.height(8.dp))
@@ -3532,18 +3671,22 @@ fun SavedLibraryScreen(
                 items(filteredItems, key = { it.id }) { saved ->
                     val cached = remember(saved.id, cacheRefreshTick) { userStore.getCachedDetails(saved.id) }
                     val newCount = maxOf(saved.newChaptersCount, cached?.newChaptersCount ?: 0)
-                    val totalCh = cached?.chapters?.size ?: 0
-                    val readCh = remember(saved.id, cacheRefreshTick) {
-                        userStore.getHistoryForManga(saved.id)?.readChapterIds?.size ?: 0
+                    val cachedChapters = cached?.chapters.orEmpty()
+                    val historyEntry = remember(saved.id, cacheRefreshTick) {
+                        userStore.getHistoryForManga(saved.id)
                     }
-                    val favProgress = if (totalCh > 0) (readCh.toFloat() / totalCh).coerceIn(0f, 1f) else 0f
+                    val (_, _, favProgress) = remember(cachedChapters, historyEntry) {
+                        val pairs = cachedChapters.map { it.id to extractChapterNumber(it.number, it.title) }
+                        computeSeriesProgress(
+                            chaptersIdAndNum = pairs,
+                            explicitReadIds = historyEntry?.readChapterIds ?: emptySet(),
+                            lastChapterId = historyEntry?.lastChapterId
+                        )
+                    }
 
                     var showContextMenu by remember { mutableStateOf(false) }
                     val isDownloaded = remember(saved.id, downloadTasks) {
                         downloadManager.hasDownloadedChapters(saved.id)
-                    }
-                    val downloadedChCount = remember(saved.id, downloadTasks) {
-                        downloadManager.getDownloadedChapterCount(saved.id)
                     }
 
 
@@ -3568,7 +3711,7 @@ fun SavedLibraryScreen(
                                     title = saved.title,
                                     newChaptersCount = newCount,
                                     isDownloaded = isDownloaded,
-                                    progressFraction = if (totalCh > 0) favProgress else null,
+                                    progressFraction = if (cachedChapters.isNotEmpty()) favProgress else null,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(190.dp)
@@ -3613,12 +3756,19 @@ fun SavedLibraryScreen(
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(filteredItems, key = { it.id }) { saved ->
                     val cached = remember(saved.id, cacheRefreshTick) { userStore.getCachedDetails(saved.id) }
-                    val newCount = cached?.newChaptersCount ?: 0
-                    val totalCh = cached?.chapters?.size ?: 0
-                    val readCh = remember(saved.id, cacheRefreshTick) {
-                        userStore.getHistoryForManga(saved.id)?.readChapterIds?.size ?: 0
+                    val newCount = maxOf(saved.newChaptersCount, cached?.newChaptersCount ?: 0)
+                    val cachedChapters = cached?.chapters.orEmpty()
+                    val historyEntry = remember(saved.id, cacheRefreshTick) {
+                        userStore.getHistoryForManga(saved.id)
                     }
-                    val favProgress = if (totalCh > 0) (readCh.toFloat() / totalCh).coerceIn(0f, 1f) else 0f
+                    val (_, _, favProgress) = remember(cachedChapters, historyEntry) {
+                        val pairs = cachedChapters.map { it.id to extractChapterNumber(it.number, it.title) }
+                        computeSeriesProgress(
+                            chaptersIdAndNum = pairs,
+                            explicitReadIds = historyEntry?.readChapterIds ?: emptySet(),
+                            lastChapterId = historyEntry?.lastChapterId
+                        )
+                    }
                     var showContextMenu by remember { mutableStateOf(false) }
 
                     Box {
@@ -3642,6 +3792,7 @@ fun SavedLibraryScreen(
                                     coverUrl = saved.coverUrl,
                                     title = saved.title,
                                     newChaptersCount = newCount,
+                                    progressFraction = if (cachedChapters.isNotEmpty()) favProgress else null,
                                     modifier = Modifier
                                         .width(65.dp)
                                         .height(95.dp)
@@ -3784,7 +3935,7 @@ private fun FavoriteItemContextMenu(
         expanded = expanded, onDismissRequest = onDismiss, modifier = Modifier.width(230.dp)
     ) {
         DropdownMenuItem(
-            leadingIcon = { Icon(Icons.Rounded.OpenInNew, contentDescription = null) },
+            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null) },
             text = { Text("Open Manga") },
             onClick = {
                 onDismiss()
@@ -3817,7 +3968,7 @@ private fun FavoriteItemContextMenu(
             }
         )
         DropdownMenuItem(
-            leadingIcon = { Icon(Icons.Rounded.Label, contentDescription = null) },
+            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Label, contentDescription = null) },
             text = { Text("Assign Categories") },
             onClick = {
                 onDismiss()
@@ -3846,6 +3997,7 @@ fun ReadingHistoryScreen(
     history: List<ReadingHistoryEntry>,
     isCompactGrid: Boolean = false,
     userStore: UserDataStore,
+    service: MangaService,
     downloadManager: ChapterDownloadManager,
     onDataChanged: () -> Unit,
     onOpenEntry: (ReadingHistoryEntry) -> Unit
@@ -3904,9 +4056,6 @@ fun ReadingHistoryScreen(
                                                 val isDownloaded = remember(entry.manga.id, downloadTasks) {
                                                     downloadManager.hasDownloadedChapters(entry.manga.id)
                                                 }
-                                                val downloadedChCount = remember(entry.manga.id, downloadTasks) {
-                                                    downloadManager.getDownloadedChapterCount(entry.manga.id)
-                                                }
 
                                                 Box(modifier = Modifier.weight(1f)) {
                                                     Card(
@@ -3930,12 +4079,7 @@ fun ReadingHistoryScreen(
                                                                     progressFraction = if (cachedChapters.isNotEmpty()) progress else null,
                                                                     modifier = Modifier.fillMaxWidth().aspectRatio(0.68f).clip(RoundedCornerShape(8.dp))
                                                                 )
-                                                                if (cachedChapters.isNotEmpty()) {
-                                                                    CoverProgressBadge(
-                                                                        progressFraction = progress,
-                                                                        modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
-                                                                    )
-                                                                }
+
                                                             }
                                                             Spacer(modifier = Modifier.height(6.dp))
                                                             Text(
@@ -3959,6 +4103,7 @@ fun ReadingHistoryScreen(
                                                         expanded = showContextMenu,
                                                         entry = entry,
                                                         userStore = userStore,
+                                                        service = service,
                                                         onDismiss = { showContextMenu = false },
                                                         onOpen = { onOpenEntry(entry) },
                                                         onDataChanged = onDataChanged
@@ -3989,9 +4134,6 @@ fun ReadingHistoryScreen(
                                 val isDownloaded = remember(entry.manga.id, downloadTasks) {
                                     downloadManager.hasDownloadedChapters(entry.manga.id)
                                 }
-                                val downloadedChCount = remember(entry.manga.id, downloadTasks) {
-                                    downloadManager.getDownloadedChapterCount(entry.manga.id)
-                                }
 
                                 Box {
                                     Card(
@@ -4017,12 +4159,6 @@ fun ReadingHistoryScreen(
                                                     progressFraction = if (cachedChapters.isNotEmpty()) progress else null,
                                                     modifier = Modifier.width(65.dp).height(95.dp).clip(RoundedCornerShape(8.dp))
                                                 )
-                                                if (cachedChapters.isNotEmpty()) {
-                                                    CoverProgressBadge(
-                                                        progressFraction = progress,
-                                                        modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
-                                                    )
-                                                }
                                             }
                                             Column(
                                                 modifier = Modifier.weight(1f),
@@ -4063,6 +4199,7 @@ fun ReadingHistoryScreen(
                                         expanded = showContextMenu,
                                         entry = entry,
                                         userStore = userStore,
+                                        service = service,
                                         onDismiss = { showContextMenu = false },
                                         onOpen = { onOpenEntry(entry) },
                                         onDataChanged = onDataChanged
@@ -4081,7 +4218,6 @@ fun ReadingHistoryScreen(
     fun SaveMangaDownloadDialog(
         mangaTitle: String,
         totalChapters: Int,
-        unreadCount: Int,
         defaultDir: File,
         onDismiss: () -> Unit,
         onConfirmSave: (selectionMode: Int, customCount: Int, format: DownloadFormat) -> Unit
@@ -4579,7 +4715,7 @@ fun DownloadsScreen(
                             )
                         }
                         DropdownMenuItem(
-                            leadingIcon = { Icon(Icons.Rounded.OpenInNew, contentDescription = null) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null) },
                             text = { Text("Open Manga") },
                             onClick = {
                                 showMenu = false
@@ -4680,7 +4816,7 @@ fun DownloadsScreen(
                         modifier = Modifier.width(230.dp)
                     ) {
                         DropdownMenuItem(
-                            leadingIcon = { Icon(Icons.Rounded.OpenInNew, contentDescription = null) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null) },
                             text = { Text("Open Manga") },
                             onClick = {
                                 showMenu = false
@@ -4729,18 +4865,20 @@ private fun HistoryItemContextMenu(
     expanded: Boolean,
     entry: ReadingHistoryEntry,
     userStore: UserDataStore,
+    service: MangaService,
     onDismiss: () -> Unit,
     onOpen: () -> Unit,
     onDataChanged: () -> Unit
 ) {
     val isFav = remember(expanded, entry.manga.id) { userStore.isFavorite(entry.manga.id) }
     val isNotifyOn = remember(expanded, entry.manga.id) { userStore.isNotifyEnabled(entry.manga.id) }
+    val scope = rememberCoroutineScope()
 
     DropdownMenu(
         expanded = expanded, onDismissRequest = onDismiss, modifier = Modifier.width(240.dp)
     ) {
         DropdownMenuItem(
-            leadingIcon = { Icon(Icons.Rounded.OpenInNew, contentDescription = null) },
+            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null) },
             text = { Text("Open Manga") },
             onClick = {
                 onDismiss()
@@ -4804,6 +4942,52 @@ private fun HistoryItemContextMenu(
             onDataChanged()
             onDismiss()
         })
+        DropdownMenuItem(
+            leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+            text = { Text("Check for Updates") },
+            onClick = {
+                onDismiss()
+                scope.launch {
+                    val source = runCatching { MangaParserSource.valueOf(entry.manga.sourceName) }.getOrNull()
+                        ?: return@launch
+                    runCatching {
+                        val stub = Manga(
+                            id = entry.manga.id,
+                            title = entry.manga.title,
+                            altTitles = emptySet(),
+                            url = entry.manga.url,
+                            publicUrl = entry.manga.publicUrl,
+                            rating = -1f,
+                            contentRating = ContentRating.SAFE,
+                            coverUrl = entry.manga.coverUrl,
+                            tags = emptySet(),
+                            state = null,
+                            authors = emptySet(),
+                            largeCoverUrl = null,
+                            description = null,
+                            chapters = null,
+                            source = source
+                        )
+                        val details = service.getMangaDetails(source, stub)
+                        val freshChapters = details.chapters.orEmpty()
+                        if (freshChapters.isNotEmpty()) {
+                            userStore.updateCachedDetails(
+                                manga = details,
+                                source = source,
+                                freshChapters = freshChapters,
+                                isBackgroundUpdateCheck = true
+                            )
+                            onDataChanged()
+                        }
+                    }.onFailure {
+                        if (it is kotlinx.coroutines.CancellationException) {
+                            ensureActive()
+                        }
+                    }
+                }
+            }
+        )
+
     }
 }
 
@@ -4824,6 +5008,9 @@ fun MangaDetailsScreen(
 ) {
 
     val initialCache = remember(initialManga.id) { userStore.getCachedDetails(initialManga.id) }
+    val previousChapterIds = remember(initialManga.id) {
+        initialCache?.chapters?.map { it.id }?.toSet().orEmpty()
+    }
     var cachedChapters by remember(initialManga.id) {
         mutableStateOf(initialCache?.chapters?.mapNotNull { it.toKotatsuChapter() }.orEmpty())
     }
@@ -5101,14 +5288,19 @@ fun MangaDetailsScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            val newChaptersFound = remember(chapters, previousChapterIds) {
+                if (previousChapterIds.isEmpty()) 0 else chapters.count { it.id !in previousChapterIds }
+            }
             Text(
                 text = when {
                     isRefreshing && chapters.isEmpty() -> "Loading chapters..."
                     isRefreshing -> "Chapters (${displayedChapters.size}/${chapters.size}) • Checking..."
+                    newChaptersFound > 0 -> "Chapters (${displayedChapters.size}/${chapters.size}) • +$newChaptersFound NEW"
                     else -> "Chapters (${displayedChapters.size}/${chapters.size})"
-                }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold
+                },
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
             )
-
             Spacer(modifier = Modifier.weight(1f))
 
             OutlinedTextField(
@@ -5174,6 +5366,21 @@ fun MangaDetailsScreen(
                                 else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f)
                             )
+                            val isNewChapter = previousChapterIds.isNotEmpty() && chapter.id !in previousChapterIds
+                            if (isNewChapter) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primary,
+                                    shape = RoundedCornerShape(4.dp)
+                                ) {
+                                    Text(
+                                        text = "NEW",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
                             if (isRead) {
                                 Text(
                                     text = "✓ Read",
@@ -5250,9 +5457,20 @@ fun MangaDetailsScreen(
             }
             VerticalScrollbar(
                 adapter = rememberScrollbarAdapter(listState),
-                interactionSource = remember { MutableInteractionSource() },
-                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
+                style = androidx.compose.foundation.ScrollbarStyle(
+                    minimalHeight = 24.dp,
+                    thickness = 10.dp,
+                    shape = RoundedCornerShape(5.dp),
+                    hoverDurationMillis = 300,
+                    unhoverColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                    hoverColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.90f)
+                ),
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .padding(end = 2.dp)
             )
+
         }
     }
 
@@ -5260,7 +5478,6 @@ fun MangaDetailsScreen(
         SaveMangaDownloadDialog(
             mangaTitle = detailedManga.title,
             totalChapters = chapters.size,
-            unreadCount = chapters.count { it.id !in readIds },
             defaultDir = downloadManager.defaultDownloadsDir,
             onDismiss = { showBatchSaveDialog = false },
             onConfirmSave = { mode, count, format ->
@@ -5687,7 +5904,7 @@ fun MangaPageImage(
             return@LaunchedEffect
         }
         try {
-            resolvedUrl = kotlinx.coroutines.withTimeoutOrNull(15_000L) {
+            resolvedUrl = withTimeoutOrNull(15_000L.milliseconds) {
                 service.resolvePageImageUrl(source, page)
             } ?: throw IllegalStateException("Timed out resolving page URL")
         } catch (e: CancellationException) {
@@ -5720,11 +5937,6 @@ fun MangaPageImage(
 
             val baseReferer = remember(source, refererUrl) {
                 runCatching { service.getSourceBaseUrl(source) }.getOrDefault(refererUrl)
-            }
-            val imageData: Any = if (finalUrl.startsWith("file:", ignoreCase = true)) {
-                File(java.net.URI(finalUrl))
-            } else {
-                finalUrl
             }
             val isLocalFile = finalUrl.startsWith("file:", ignoreCase = true)
             val effectiveUrl = remember(finalUrl, appSettings.imageProxyMode, appSettings.customImageProxyUrl, appSettings.dataSaverEnabled) {
@@ -6343,7 +6555,7 @@ fun MangaReaderScreen(
         if (autoScrollEnabled && readerMode == ReaderMode.WEBTOON) {
             while (autoScrollEnabled) {
                 webtoonScrollState.scrollBy(3.5f)
-                delay(16L)
+                delay(16L.milliseconds)
             }
         }
     }
@@ -6391,7 +6603,7 @@ fun MangaReaderScreen(
         }
         if (pages.isEmpty() || preloadCount == 0) return@LaunchedEffect
 
-        delay(if (appSettings.dataSaverEnabled) 2500L else 1200L)
+        delay((if (appSettings.dataSaverEnabled) 2500L else 1200L).milliseconds)
 
         val startIndex = (currentPageIndex + 1).coerceIn(0, pages.lastIndex)
         val endIndex = if (preloadCount < 0) {
@@ -6868,14 +7080,18 @@ fun MangaReaderScreen(
                     onValueChange = { newVal ->
                         hudInteractionTick++
                         val target = newVal.toInt().coerceIn(0, pages.lastIndex)
-                        if (readerMode == ReaderMode.WEBTOON) {
-                            scope.launch { webtoonScrollState.scrollToItem(target) }
-                        } else if (readerMode == ReaderMode.HORIZONTAL_STRIP) {
-                            scope.launch { horizontalStripState.scrollToItem(target) }
-                        } else {
-                            currentPageIndex = target
-                            zoomScale = 1f
-                            panOffset = Offset.Zero
+                        when (readerMode) {
+                            ReaderMode.WEBTOON -> {
+                                scope.launch { webtoonScrollState.scrollToItem(target) }
+                            }
+                            ReaderMode.HORIZONTAL_STRIP -> {
+                                scope.launch { horizontalStripState.scrollToItem(target) }
+                            }
+                            else -> {
+                                currentPageIndex = target
+                                zoomScale = 1f
+                                panOffset = Offset.Zero
+                            }
                         }
                     },
                     valueRange = 0f..pages.lastIndex.coerceAtLeast(1).toFloat(),
@@ -6959,6 +7175,10 @@ fun MangaReaderScreen(
                                     resp.body?.bytes()?.let { outFile.writeBytes(it) }
                                 }
 
+                            }.onFailure {
+                                if (it is kotlinx.coroutines.CancellationException) {
+                                    ensureActive()
+                                }
                             }
                         }
                     }

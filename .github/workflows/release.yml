@@ -19,20 +19,20 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Build Windows MSI, Portable & JAR
-        run: ./gradlew :desktopApp:packageMsi :desktopApp:createDistributable :desktopApp:packageUberJarForCurrentOS
+      - name: Build Minified Windows MSI, Portable & JAR
+        run: ./gradlew :desktopApp:packageReleaseMsi :desktopApp:createReleaseDistributable :desktopApp:packageReleaseUberJarForCurrentOS
 
       - name: Zip Portable Windows Build
         shell: pwsh
-        run: Compress-Archive -Path "desktopApp/build/compose/binaries/main/app/*" -DestinationPath "KotatsuDesktop-Windows-Portable.zip"
+        run: Compress-Archive -Path "desktopApp/build/compose/binaries/main-release/app/*" -DestinationPath "KotatsuDesktop-Windows-Portable.zip"
 
       - name: Upload Windows Artifacts
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            desktopApp/build/compose/binaries/main/msi/*.msi
+            desktopApp/build/compose/binaries/main-release/msi/*.msi
             KotatsuDesktop-Windows-Portable.zip
-            desktopApp/build/compose/jars/*.jar
+            desktopApp/build/compose/jars/*-release.jar
 
   build-linux:
     runs-on: ubuntu-latest
@@ -44,16 +44,26 @@ jobs:
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Install Linux Packaging Tools
-        run: sudo apt-get update && sudo apt-get install -y rpm fakeroot binutils
+      - name: Install Linux & Flatpak Packaging Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm fakeroot binutils flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org
+          flatpak install --user -y flathub org.freedesktop.Platform//24.08 org.freedesktop.Sdk//24.08
 
-      - name: Build Linux DEB, RPM & JAR
-        run: ./gradlew :desktopApp:packageDeb :desktopApp:packageRpm :desktopApp:packageUberJarForCurrentOS
+      - name: Build Minified Linux DEB, RPM, Distributable & JAR
+        run: ./gradlew :desktopApp:packageReleaseDeb :desktopApp:packageReleaseRpm :desktopApp:createReleaseDistributable :desktopApp:packageReleaseUberJarForCurrentOS
+
+      - name: Build Flatpak Bundle
+        run: |
+          flatpak-builder --user --force-clean --repo=flatpak-repo build-flatpak flatpak/io.github.quantumkish16.KotatsuDesktop.yml
+          flatpak build-bundle flatpak-repo KotatsuDesktop-Linux-x86_64.flatpak io.github.quantumkish16.KotatsuDesktop
 
       - name: Upload Linux Artifacts
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            desktopApp/build/compose/binaries/main/deb/*.deb
-            desktopApp/build/compose/binaries/main/rpm/*.rpm
-            desktopApp/build/compose/jars/*.jar
+            desktopApp/build/compose/binaries/main-release/deb/*.deb
+            desktopApp/build/compose/binaries/main-release/rpm/*.rpm
+            KotatsuDesktop-Linux-x86_64.flatpak
+            desktopApp/build/compose/jars/*-release.jar

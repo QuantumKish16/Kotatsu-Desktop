@@ -10,7 +10,6 @@ dependencies {
     implementation(project(":shared"))
 
     implementation(compose.desktop.currentOs)
-//    implementation(libs.androidx.foundation.desktop)
     implementation("org.jetbrains.compose.material3:material3:1.9.0")
     implementation(libs.kotlinx.coroutinesSwing)
 
@@ -21,17 +20,23 @@ dependencies {
     implementation("org.jetbrains.compose.material:material-icons-extended:1.7.3")
 }
 
+tasks.withType<Jar> {
+    manifest {
+        attributes["SplashScreen-Image"] = "splash.png"
+    }
+}
+
 compose.desktop {
     application {
         mainClass = "com.kishore.kotatsu.MainKt"
         jvmArgs("-splash:\$APPDIR/resources/splash.png")
-        tasks.withType<Jar> {
-            manifest {
-                attributes["SplashScreen-Image"] = "splash.png"
-            }
-        }
+
         buildTypes.release.proguard {
-            isEnabled.set(false)
+            version.set("7.5.0")
+            isEnabled.set(true)
+            optimize.set(true)
+            obfuscate.set(false) // Keep stack traces readable for bug reports
+            configurationFiles.from(project.file("proguard-rules.pro"))
         }
 
         nativeDistributions {
@@ -43,19 +48,15 @@ compose.desktop {
                 TargetFormat.Rpm
             )
             packageName = "KotatsuDesktop"
-            packageVersion = "0.4.1"
+            packageVersion = "0.4.2"
 
             modules(
                 "java.base",
                 "java.desktop",
                 "java.logging",
-                "java.management",
                 "java.net.http",
-                "java.naming",
-                "java.sql",
                 "java.xml",
                 "jdk.crypto.ec",
-                "jdk.localedata",
                 "jdk.unsupported",
                 "jdk.zipfs"
             )
@@ -78,6 +79,3 @@ compose.desktop {
         }
     }
 }
-
-
-
