@@ -1,6 +1,6 @@
 app-id: io.github.quantumkish16.KotatsuDesktop
 runtime: org.freedesktop.Platform
-runtime-version: '24.08'
+runtime-version: '25.08'
 sdk: org.freedesktop.Sdk
 command: kotatsu-desktop
 
@@ -19,8 +19,8 @@ modules:
     buildsystem: simple
     build-commands:
       - mkdir -p /app/kotatsu-desktop /app/bin /app/share/icons/hicolor/256x256/apps /app/share/applications
-      - cp -r app/kotatsu-desktop/* /app/kotatsu-desktop/
-      - ln -s /app/kotatsu-desktop/bin/kotatsu-desktop /app/bin/kotatsu-desktop
+      - cp -r KotatsuDesktop/* /app/kotatsu-desktop/
+      - ln -s /app/kotatsu-desktop/bin/KotatsuDesktop /app/bin/kotatsu-desktop
       - install -Dm644 app_icon.png /app/share/icons/hicolor/256x256/apps/io.github.quantumkish16.KotatsuDesktop.png
       - |
         cat << 'EOF' > /app/share/applications/io.github.quantumkish16.KotatsuDesktop.desktop

@@ -49,17 +49,17 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.local/share/flatpak
-          key: flatpak-freedesktop-24.08-${{ hashFiles('flatpak/io.github.quantumkish16.KotatsuDesktop.yml') }}
+          key: flatpak-freedesktop-25.08-${{ hashFiles('flatpak/io.github.quantumkish16.KotatsuDesktop.yml') }}
           restore-keys: |
-            flatpak-freedesktop-24.08-
+            flatpak-freedesktop-25.08-
 
       - name: Install Linux & Flatpak Packaging Tools
         run: |
           sudo apt-get update
           sudo apt-get install -y rpm fakeroot binutils flatpak flatpak-builder
-          flatpak remote-delete --user --force flathub || true
           flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-          flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//24.08 org.freedesktop.Sdk//24.08
+          flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//25.08 org.freedesktop.Sdk//25.08
+      
 
       - name: Build Minified Linux DEB, RPM, Distributable & JAR
         run: ./gradlew :desktopApp:packageReleaseDeb :desktopApp:packageReleaseRpm :desktopApp:createReleaseDistributable :desktopApp:packageReleaseUberJarForCurrentOS
