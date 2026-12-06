@@ -58,7 +58,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y rpm fakeroot binutils flatpak flatpak-builder
           flatpak remote-delete --user --force flathub || true
-          flatpak remote-add --user --if-not-exists flathub https://flathub.org
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y --noninteractive flathub org.freedesktop.Platform//24.08 org.freedesktop.Sdk//24.08
 
       - name: Build Minified Linux DEB, RPM, Distributable & JAR
