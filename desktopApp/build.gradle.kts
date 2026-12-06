@@ -32,13 +32,12 @@ compose.desktop {
         jvmArgs("-splash:\$APPDIR/resources/splash.png")
 
         buildTypes.release.proguard {
-            version.set("7.5.0")
+            version.set("7.10.0")
             isEnabled.set(true)
             optimize.set(true)
             obfuscate.set(false) // Keep stack traces readable for bug reports
             configurationFiles.from(project.file("proguard-rules.pro"))
         }
-
         nativeDistributions {
             appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))
             targetFormats(
