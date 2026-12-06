@@ -2,12 +2,12 @@
 
 An unofficial desktop port of [Kotatsu-Redo](https://github.com/Kotatsu-Redo/Kotatsu-Redo) built with **Kotlin** and **Compose Multiplatform**, bringing fast multi-source manga discovery, library management, offline reading, external tracker sync, and a customizable desktop reader to **Windows** and **Linux**.
 
-![Version](https://shields.io)
-![Platform](https://shields.io)
-![Kotlin](https://shields.io)
-![Compose Multiplatform](https://shields.io)
-[![Release](https://shields.io)](https://github.com)
-![Total Downloads](https://shields.io)
+![Version](https://img.shields.io/github/v/release/QuantumKish16/Kotatsu-Desktop)
+![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-blue)
+![Kotlin](https://img.shields.io/badge/Kotlin-100%25-7F52FF?logo=kotlin&logoColor=white)
+![Compose Multiplatform](https://img.shields.io/badge/Compose-Multiplatform-4285F4)
+[![Release](https://img.shields.io/github/v/release/QuantumKish16/Kotatsu-Desktop?label=latest%20release)](https://github.com/QuantumKish16/Kotatsu-Desktop/releases/latest)
+![Total Downloads](https://img.shields.io/github/downloads/QuantumKish16/Kotatsu-Desktop/total)
 
 ---
 ## 📸 Screenshots
