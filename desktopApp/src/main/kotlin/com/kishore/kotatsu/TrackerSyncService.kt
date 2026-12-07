@@ -30,6 +30,9 @@ data class MangaBakaTokenBundle(
 )
 
 object TrackerSyncService {
+
+    private const val ANILIST_OAUTH_AUTHORIZE_URL = "https://" + "anilist.co" + "/api/v2/oauth/authorize"
+    private const val ANILIST_CLIENT_ID = "58848"
     private const val ANILIST_GRAPHQL_URL = "https://" + "graphql.anilist.co"
     private const val MANGABAKA_API_BASE = "https://" + "api.mangabaka.org/v2"
     private const val MANGABAKA_OAUTH_AUTHORIZE_URL = "https://" + "mangabaka.org" + "/auth/oauth2/authorize"
@@ -71,6 +74,80 @@ object TrackerSyncService {
             }
         }
     }
+
+    suspend fun loginAniListOAuth(
+        openBrowser: (String) -> Unit
+    ): Result<Pair<String, String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val tokenDeferred = kotlinx.coroutines.CompletableDeferred<String>()
+            val server = com.sun.net.httpserver.HttpServer.create(
+                java.net.InetSocketAddress("127.0.0.1", 43822),
+                0
+            )
+
+            // 1. Browser hits /callback#access_token=... -> JS extracts hash and sends to /token
+            server.createContext("/callback") { exchange ->
+                val html = """
+                    <!DOCTYPE html>
+                    <html>
+                    <body style="font-family:sans-serif;background:#121212;color:#eee;text-align:center;padding-top:60px;">
+                        <h2 id="msg">Completing AniList login...</h2>
+                        <script>
+                            const p = new URLSearchParams(window.location.hash.substring(1));
+                            const t = p.get('access_token');
+                            if (t) {
+                                fetch('/token?access_token=' + encodeURIComponent(t))
+                                    .then(() => document.getElementById('msg').innerText = 'Connected to Kotatsu Desktop! You can close this tab.');
+                            } else {
+                                fetch('/token?error=missing_token');
+                                document.getElementById('msg').innerText = 'AniList login canceled or failed.';
+                            }
+                        </script>
+                    </body>
+                    </html>
+                """.trimIndent().toByteArray(Charsets.UTF_8)
+                exchange.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
+                exchange.sendResponseHeaders(200, html.size.toLong())
+                exchange.responseBody.use { it.write(html) }
+            }
+
+            // 2. Receive access_token from the page's fetch() call
+            server.createContext("/token") { exchange ->
+                val rawQuery = exchange.requestURI.rawQuery.orEmpty()
+                val token = rawQuery.split("&")
+                    .firstOrNull { it.startsWith("access_token=") }
+                    ?.substringAfter("access_token=")
+                    ?.let { java.net.URLDecoder.decode(it, "UTF-8") }
+
+                val ok = "OK".toByteArray(Charsets.UTF_8)
+                exchange.sendResponseHeaders(200, ok.size.toLong())
+                exchange.responseBody.use { it.write(ok) }
+
+                if (!token.isNullOrBlank()) {
+                    tokenDeferred.complete(token)
+                } else {
+                    tokenDeferred.completeExceptionally(IllegalStateException("AniList authorization canceled or no token returned"))
+                }
+            }
+
+            server.executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+            server.start()
+
+            try {
+                val authUrl = "$ANILIST_OAUTH_AUTHORIZE_URL?client_id=$ANILIST_CLIENT_ID&response_type=token"
+                openBrowser(authUrl)
+
+                val accessToken = kotlinx.coroutines.withTimeout(180_000L) {
+                    tokenDeferred.await()
+                }
+                val username = verifyAniListToken(accessToken).getOrThrow()
+                accessToken to username
+            } finally {
+                server.stop(0)
+            }
+        }
+    }
+
 
     suspend fun verifyMangaBakaToken(token: String): Result<String> = withContext(Dispatchers.IO) {
         runCatching {

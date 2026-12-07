@@ -1894,7 +1894,7 @@ fun SettingsScreen(
                             ) {
                                 Text("AniList Tracker", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 OutlinedButton(onClick = {
-                                    openUrlCrossPlatform("https://anilist.co")
+                                    openUrlCrossPlatform("anilist.co/api/v2/oauth/authorize?client_id=58848&response_type=token")
                                 }) {
                                     Text("Get AniList Token")
                                 }
@@ -1906,6 +1906,7 @@ fun SettingsScreen(
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
+
                             Button(
                                 enabled = anilistInput.isNotBlank() && !isVerifying,
                                 onClick = {
@@ -3603,13 +3604,20 @@ fun SavedLibraryScreen(
             }
         }
 
-        var selectedCategoryId by remember { mutableStateOf<String?>(null) }
+        var selectedCategoryId by remember { mutableStateOf<String?>(null) } // null = All, "__UNCATEGORIZED__" = Uncategorized
         var showNewCategoryDialog by remember { mutableStateOf(false) }
         var assignCategoriesTarget by remember { mutableStateOf<SavedManga?>(null) }
         val categories = remember(cacheRefreshTick) { userStore.getCategories() }
-        val filteredItems = remember(items, selectedCategoryId) {
-            if (selectedCategoryId == null) items
-            else items.filter { selectedCategoryId in it.categoryIds }
+        val categoryNameMap = remember(categories) { categories.associate { it.id to it.name } }
+        val uncategorizedCount = remember(items, categoryNameMap) {
+            items.count { saved -> saved.categoryIds.none { it in categoryNameMap } }
+        }
+        val filteredItems = remember(items, selectedCategoryId, categoryNameMap) {
+            when (selectedCategoryId) {
+                null -> items
+                "__UNCATEGORIZED__" -> items.filter { saved -> saved.categoryIds.none { it in categoryNameMap } }
+                else -> items.filter { selectedCategoryId in it.categoryIds }
+            }
         }
 
         updateStatusText?.let { msg ->
@@ -3636,6 +3644,16 @@ fun SavedLibraryScreen(
                     label = { Text("All (${items.size})") }
                 )
             }
+            if (categories.isNotEmpty()) {
+                item {
+                    FilterChip(
+                        selected = selectedCategoryId == "__UNCATEGORIZED__",
+                        onClick = { selectedCategoryId = "__UNCATEGORIZED__" },
+                        label = { Text("Uncategorized ($uncategorizedCount)") }
+                    )
+                }
+            }
+
             items(categories, key = { it.id }) { cat ->
                 val count = items.count { cat.id in it.categoryIds }
                 FilterChip(
@@ -3730,6 +3748,37 @@ fun SavedLibraryScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.secondary
                                 )
+                                val assignedNames = remember(saved.categoryIds, categoryNameMap) {
+                                    saved.categoryIds.mapNotNull { categoryNameMap[it] }
+                                }
+                                if (selectedCategoryId == null && assignedNames.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        assignedNames.take(2).forEach { catLabel ->
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                                shape = RoundedCornerShape(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = catLabel,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        if (assignedNames.size > 2) {
+                                            Text(
+                                                text = "+${assignedNames.size - 2}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.secondary
+                                            )
+                                        }
+                                    }
+                                }
+
                             }
                         }
                         FavoriteItemContextMenu(
@@ -3809,6 +3858,37 @@ fun SavedLibraryScreen(
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.secondary
                                     )
+                                    val assignedNames = remember(saved.categoryIds, categoryNameMap) {
+                                        saved.categoryIds.mapNotNull { categoryNameMap[it] }
+                                    }
+                                    if (selectedCategoryId == null && assignedNames.isNotEmpty()) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            assignedNames.take(2).forEach { catLabel ->
+                                                Surface(
+                                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                                    shape = RoundedCornerShape(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = catLabel,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+                                            if (assignedNames.size > 2) {
+                                                Text(
+                                                    text = "+${assignedNames.size - 2}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.secondary
+                                                )
+                                            }
+                                        }
+                                    }
+
                                 }
                                 if (newCount > 0) {
                                     Surface(
@@ -5011,6 +5091,9 @@ fun MangaDetailsScreen(
     val previousChapterIds = remember(initialManga.id) {
         initialCache?.chapters?.map { it.id }?.toSet().orEmpty()
     }
+    val openedNewChapterIds = remember(initialManga.id) {
+        mutableStateListOf<Long>()
+    }
     var cachedChapters by remember(initialManga.id) {
         mutableStateOf(initialCache?.chapters?.mapNotNull { it.toKotatsuChapter() }.orEmpty())
     }
@@ -5036,6 +5119,8 @@ fun MangaDetailsScreen(
     var chapterFilterQuery by remember { mutableStateOf("") }
     var sortChaptersAscending by remember { mutableStateOf(true) }
     var showUnreadOnly by remember { mutableStateOf(false) }
+    var selectedBranch by remember(initialManga.id) { mutableStateOf<String?>(null) }
+    var branchMenuExpanded by remember { mutableStateOf(false) }
     var showBatchSaveDialog by remember { mutableStateOf(false) }
     var detailsMenuExpanded by remember { mutableStateOf(false) }
     var showAlternativesDialog by remember { mutableStateOf(false) }
@@ -5067,6 +5152,11 @@ fun MangaDetailsScreen(
 
     // Declare chapters & readIds BEFORE computing displayedChapters!
     val chapters: List<MangaChapter> = detailedManga.chapters?.takeIf { it.isNotEmpty() } ?: cachedChapters
+    val availableBranches: List<String> = remember(chapters) {
+        chapters.mapNotNull { it.branch?.trim()?.takeIf { b -> b.isNotEmpty() } }
+            .distinct()
+            .sorted()
+    }
     // Normalize chapter order from Chapter 1 -> Latest even if the source lists newest first!
     val oldestToNewestPairs = remember(chapters) {
         val withNums = chapters.map { it.id to extractChapterNumber(it.number, it.title) }
@@ -5087,7 +5177,7 @@ fun MangaDetailsScreen(
 
 
     val displayedChapters: List<Pair<Int, MangaChapter>> = remember(
-        chapters, chapterFilterQuery, sortChaptersAscending, showUnreadOnly, readIds
+        chapters, chapterFilterQuery, sortChaptersAscending, showUnreadOnly, selectedBranch, readIds
     ) {
         val indexed = chapters.mapIndexed { idx, ch -> idx to ch }
         val filtered = indexed.filter { (_, ch) ->
@@ -5096,7 +5186,8 @@ fun MangaDetailsScreen(
                 ignoreCase = true
             ) == true) || ch.number.toString().contains(chapterFilterQuery)
             val matchesUnread = !showUnreadOnly || (ch.id !in readIds)
-            matchesQuery && matchesUnread
+            val matchesBranch = selectedBranch == null || ch.branch?.trim() == selectedBranch
+            matchesQuery && matchesUnread && matchesBranch
         }
         if (sortChaptersAscending) filtered else filtered.asReversed()
     }
@@ -5288,8 +5379,9 @@ fun MangaDetailsScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            val newChaptersFound = remember(chapters, previousChapterIds) {
-                if (previousChapterIds.isEmpty()) 0 else chapters.count { it.id !in previousChapterIds }
+            val newChaptersFound = remember(chapters, previousChapterIds, openedNewChapterIds.size) {
+                if (previousChapterIds.isEmpty()) 0
+                else chapters.count { it.id !in previousChapterIds && it.id !in openedNewChapterIds }
             }
             Text(
                 text = when {
@@ -5315,6 +5407,60 @@ fun MangaDetailsScreen(
                 selected = showUnreadOnly,
                 onClick = { showUnreadOnly = !showUnreadOnly },
                 label = { Text("Unread") })
+            if (availableBranches.size > 1) {
+                Box {
+                    OutlinedButton(onClick = { branchMenuExpanded = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Translate,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = selectedBranch ?: "All Branches (${availableBranches.size})",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = branchMenuExpanded,
+                        onDismissRequest = { branchMenuExpanded = false },
+                        modifier = Modifier.width(220.dp).heightIn(max = 320.dp)
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "All Branches (${chapters.size})",
+                                    fontWeight = if (selectedBranch == null) FontWeight.Bold else FontWeight.Normal,
+                                    color = if (selectedBranch == null) MaterialTheme.colorScheme.primary else Color.Unspecified
+                                )
+                            },
+                            onClick = {
+                                selectedBranch = null
+                                branchMenuExpanded = false
+                            }
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        availableBranches.forEach { branchName ->
+                            val count = chapters.count { it.branch?.trim() == branchName }
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "$branchName ($count)",
+                                        fontWeight = if (selectedBranch == branchName) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (selectedBranch == branchName) MaterialTheme.colorScheme.primary else Color.Unspecified
+                                    )
+                                },
+                                onClick = {
+                                    selectedBranch = branchName
+                                    branchMenuExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+            }
 
             OutlinedButton(onClick = { sortChaptersAscending = !sortChaptersAscending }) {
                 Text(if (sortChaptersAscending) "Sort: Oldest ↑" else "Sort: Newest ↓")
@@ -5345,20 +5491,37 @@ fun MangaDetailsScreen(
             ) {
                 items(displayedChapters, key = { it.second.id }) { (originalIndex, chapter) ->
                     val isRead = chapter.id in readIds
+                    val isNewChapter = previousChapterIds.isNotEmpty() &&
+                            chapter.id !in previousChapterIds &&
+                            chapter.id !in openedNewChapterIds
                     val isDownloaded = remember(detailedManga.id, chapter.id, downloadRefreshTick, downloadTasks) {
                         downloadManager.isChapterDownloaded(detailedManga.id, chapter.id)
                     }
                     val isThisChapterDownloading =
                         activeMangaTask != null && activeMangaTask.currentChapterTitle == (chapter.title
                             ?: "Chapter ${chapter.number}")
+
                     Card(
-                        modifier = Modifier.fillMaxWidth()
-                            .clickable { onChapterClick(detailedManga, chapters, originalIndex, 0) }) {
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            if (chapter.id !in openedNewChapterIds) {
+                                openedNewChapterIds.add(chapter.id)
+                            }
+                            onChapterClick(detailedManga, chapters, originalIndex, 0)
+                        }
+                    ) {
                         Row(
                             modifier = Modifier.padding(12.dp).fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            if (isNewChapter) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(androidx.compose.foundation.shape.CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary)
+                                )
+                            }
                             Text(
                                 text = chapter.title ?: "Chapter ${chapter.number}",
                                 style = MaterialTheme.typography.bodyMedium,
@@ -5366,21 +5529,6 @@ fun MangaDetailsScreen(
                                 else MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f)
                             )
-                            val isNewChapter = previousChapterIds.isNotEmpty() && chapter.id !in previousChapterIds
-                            if (isNewChapter) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.primary,
-                                    shape = RoundedCornerShape(4.dp)
-                                ) {
-                                    Text(
-                                        text = "NEW",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimary,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
                             if (isRead) {
                                 Text(
                                     text = "✓ Read",
@@ -6136,15 +6284,18 @@ private fun ReaderOptionsSheetDialog(
     isRightToLeft: Boolean,
     webtoonWidthPercent: Float,
     autoScrollEnabled: Boolean,
+    autoScrollSpeed: Float,
     onSelectMode: (ReaderMode, Boolean) -> Unit,
     onWebtoonWidthChange: (Float) -> Unit,
     onToggleAutoScroll: () -> Unit,
+    onAutoScrollSpeedChange: (Float) -> Unit,
     onSaveCurrentPage: () -> Unit,
     onOpenChapterDetails: () -> Unit,
     onOpenColorCorrection: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onDismiss: () -> Unit
-) {
+)
+ {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -6235,6 +6386,46 @@ private fun ReaderOptionsSheetDialog(
                         Text("Automatic scroll (Webtoon)", style = MaterialTheme.typography.bodyLarge)
                     }
                     Switch(checked = autoScrollEnabled, onCheckedChange = { onToggleAutoScroll() })
+                }
+
+                if (readerMode == ReaderMode.WEBTOON) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Auto-scroll speed", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                text = String.format("%.1fx", autoScrollSpeed / 3.5f),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Slider(
+                            value = autoScrollSpeed,
+                            onValueChange = onAutoScrollSpeedChange,
+                            valueRange = 1.0f..14.0f
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(
+                                1.75f to "0.5x (Slow)",
+                                3.5f to "1.0x",
+                                5.25f to "1.5x",
+                                7.0f to "2.0x (Fast)"
+                            ).forEach { (speedVal, label) ->
+                                FilterChip(
+                                    selected = kotlin.math.abs(autoScrollSpeed - speedVal) < 0.25f,
+                                    onClick = { onAutoScrollSpeedChange(speedVal) },
+                                    label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+                    }
                 }
 
                 Surface(
@@ -6529,6 +6720,8 @@ fun MangaReaderScreen(
     var showReaderOptionsSheet by remember { mutableStateOf(false) }
     var showColorCorrectionDialog by remember { mutableStateOf(false) }
     var autoScrollEnabled by remember { mutableStateOf(false) }
+    var autoScrollSpeed by remember { mutableStateOf(3.5f) } // px per 16ms frame (~1.0x)
+
     var webtoonWidthPercent by remember(manga.id) {
         mutableStateOf((savedMangaReaderPrefs?.webtoonWidthPercent ?: appSettings.webtoonWidthPercent).coerceIn(0.35f, 1.0f))
     }
@@ -6549,16 +6742,18 @@ fun MangaReaderScreen(
             blueFilter = appSettings.readerBlueFilter
         )
     }
-
     // Smooth Auto-Scroll loop when enabled in Webtoon mode
     LaunchedEffect(autoScrollEnabled, readerMode) {
         if (autoScrollEnabled && readerMode == ReaderMode.WEBTOON) {
-            while (autoScrollEnabled) {
-                webtoonScrollState.scrollBy(3.5f)
+            while (autoScrollEnabled && webtoonScrollState.canScrollForward) {
+                webtoonScrollState.scrollBy(autoScrollSpeed)
                 delay(16L.milliseconds)
             }
+            autoScrollEnabled = false
         }
     }
+
+
 
     LaunchedEffect(
         showControls,
@@ -6764,6 +6959,15 @@ fun MangaReaderScreen(
                             if (isRightToLeft) goNextPage() else goPrevPage()
                             true
                         }
+                        event.key == Key.N && nextChapterIndex in chapters.indices -> {
+                            onSelectChapterIndex(nextChapterIndex)
+                            true
+                        }
+                        event.key == Key.P && prevChapterIndex in chapters.indices -> {
+                            onSelectChapterIndex(prevChapterIndex)
+                            true
+                        }
+
 
 
                         else -> false
@@ -6851,7 +7055,49 @@ fun MangaReaderScreen(
                             )
                         }
 
+                        item(key = "webtoon_chapter_footer") {
+                            val nextChapter = chapters.getOrNull(nextChapterIndex)
+                            val prevChapter = chapters.getOrNull(prevChapterIndex)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth(webtoonWidthPercent)
+                                    .padding(vertical = 32.dp, horizontal = 16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                HorizontalDivider(color = Color.White.copy(alpha = 0.25f))
+                                Text(
+                                    text = "Finished: ${currentChapter.title ?: "Chapter ${currentChapter.number}"}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (prevChapter != null) {
+                                        OutlinedButton(onClick = { onSelectChapterIndex(prevChapterIndex) }) {
+                                            Text("← Prev Chapter", color = Color.White)
+                                        }
+                                    }
+                                    if (nextChapter != null) {
+                                        Button(
+                                            onClick = { onSelectChapterIndex(nextChapterIndex) }
+                                        ) {
+                                            Text("Next: ${nextChapter.title ?: "Chapter ${nextChapter.number}"} →")
+                                        }
+                                    } else {
+                                        OutlinedButton(onClick = onBack) {
+                                            Text("Latest Chapter Reached • Back to List", color = Color.White)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                     }
+
                     if (showControls) {
                         VerticalScrollbar(
                             adapter = rememberScrollbarAdapter(webtoonScrollState),
@@ -7128,6 +7374,47 @@ fun MangaReaderScreen(
             }
         }
 
+        if (autoScrollEnabled && readerMode == ReaderMode.WEBTOON) {
+            Surface(
+                color = Color(0xCC161616),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 16.dp, bottom = if (showControls) 72.dp else 16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    IconButton(
+                        onClick = { autoScrollSpeed = (autoScrollSpeed - 0.875f).coerceAtLeast(1.0f) },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(Icons.Rounded.Remove, contentDescription = "Slower", tint = Color.White, modifier = Modifier.size(16.dp))
+                    }
+                    Text(
+                        text = String.format("%.1fx", autoScrollSpeed / 3.5f),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    IconButton(
+                        onClick = { autoScrollSpeed = (autoScrollSpeed + 0.875f).coerceAtMost(14.0f) },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = "Faster", tint = Color.White, modifier = Modifier.size(16.dp))
+                    }
+                    IconButton(
+                        onClick = { autoScrollEnabled = false },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(Icons.Rounded.Pause, contentDescription = "Stop auto-scroll", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+
         if (showReaderOptionsSheet) {
 
             ReaderOptionsSheetDialog(
@@ -7135,6 +7422,7 @@ fun MangaReaderScreen(
                 isRightToLeft = isRightToLeft,
                 webtoonWidthPercent = webtoonWidthPercent,
                 autoScrollEnabled = autoScrollEnabled,
+                autoScrollSpeed = autoScrollSpeed,
                 onSelectMode = { newMode, rtl ->
                     readerMode = newMode
                     isRightToLeft = rtl
@@ -7156,6 +7444,7 @@ fun MangaReaderScreen(
                 onToggleAutoScroll = {
                     autoScrollEnabled = !autoScrollEnabled
                 },
+                onAutoScrollSpeedChange = { autoScrollSpeed = it },
                 onOpenChapterDetails = {
                     showChapterDetailsDialog = true
                 },

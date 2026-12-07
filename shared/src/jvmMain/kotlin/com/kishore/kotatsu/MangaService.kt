@@ -38,22 +38,15 @@ data class SourceSearchResult @OptIn(DirectParsersAccess::class) constructor(
 
 class MangaService {
     private val context = DesktopMangaContext()
-
     @OptIn(DirectParsersAccess::class)
     private val parserCache = mutableMapOf<MangaParserSource, MangaParser>()
-
     @Volatile
     private var activeProxy: Proxy = Proxy.NO_PROXY
-
     @Volatile
     private var activeClearanceCookie: String = ""
-
     @Volatile
     private var activeDns: Dns = Dns.SYSTEM
-
-
-
-
+    private var preferredChapterLanguage: String = "en"
     private val bootstrapClient = OkHttpClient.Builder().build()
 
     private val cloudflareDns = DnsOverHttps.Builder()
@@ -124,6 +117,7 @@ class MangaService {
 
 
     fun applyNetworkSettings(settings: AppSettings) {
+        preferredChapterLanguage = settings.defaultLanguage.lowercase().trim()
         NetworkConfig.applySettings(settings)
         activeDns = when (settings.dohProvider) {
             "CLOUDFLARE" -> DohDnsResolver("https://1.1.1" + ".1/dns-query")
@@ -134,6 +128,42 @@ class MangaService {
         }
     }
 
+    @OptIn(DirectParsersAccess::class)
+    private fun filterChaptersByLanguage(
+        source: MangaParserSource,
+        chapters: List<MangaChapter>?
+    ): List<MangaChapter>? {
+        if (chapters.isNullOrEmpty()) return chapters
+        val lang = preferredChapterLanguage
+        if (lang.isBlank() || lang == "all") return chapters
+
+        // Only filter sources that mix multiple languages inside a single manga's chapter list (like MangaDex)
+        val isMultiLangSource = source.name.contains("MANGADEX", ignoreCase = true) ||
+                source.locale.isBlank()
+        if (!isMultiLangSource) return chapters
+
+        val keywords = when (lang) {
+            "en" -> listOf("english", "en")
+            "ja" -> listOf("japanese", "ja", "jp")
+            "ko" -> listOf("korean", "ko", "kr")
+            "zh" -> listOf("chinese", "zh", "cn")
+            "es" -> listOf("spanish", "español", "es")
+            "fr" -> listOf("french", "français", "fr")
+            "pt" -> listOf("portuguese", "português", "pt")
+            else -> listOf(lang)
+        }
+
+        val matching = chapters.filter { ch ->
+            val branch = ch.branch?.trim()?.lowercase().orEmpty()
+            if (branch.isBlank()) return@filter true
+            keywords.any { kw ->
+                branch == kw || branch.startsWith("$kw ") || branch.startsWith("$kw-") || branch.contains("($kw)")
+            }
+        }
+
+        // Fall back to all chapters only if this manga has zero chapters in the preferred language
+        return matching.ifEmpty { chapters }
+    }
 
 
     @OptIn(DirectParsersAccess::class)
@@ -258,12 +288,13 @@ class MangaService {
     }
 
     @OptIn(DirectParsersAccess::class)
-    suspend fun getMangaDetails(
-        source: MangaParserSource,
-        manga: Manga
-    ): Manga = withContext(Dispatchers.IO) {
-        getParser(source).getDetails(manga)
+    suspend fun getMangaDetails(source: MangaParserSource, manga: Manga): Manga = withContext(Dispatchers.IO) {
+        val parser = getParser(source)
+        val details = parser.getDetails(manga)
+        val filteredChapters = filterChaptersByLanguage(source, details.chapters)
+        details.copy(chapters = filteredChapters)
     }
+
 
     @OptIn(DirectParsersAccess::class)
     suspend fun getChapterPages(

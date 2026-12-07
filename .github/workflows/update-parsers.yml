@@ -1,0 +1,82 @@
+name: Update Parsers
+
+on:
+  schedule:
+    - cron: '0 0 * * 0'   # every Sunday 00:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-parsers:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # Tags pushed with the default GITHUB_TOKEN do NOT trigger release.yml.
+          # Add a PAT as the RELEASE_PAT secret so the tag push fires it.
+          token: ${{ secrets.RELEASE_PAT || github.token }}
+          fetch-depth: 0
+
+      - name: Fetch latest upstream commit
+        id: upstream
+        run: |
+          SHA=$(curl -fsSL \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${{ github.token }}" \
+            https://api.github.com/repos/Kotatsu-Redo/kotatsu-parsers-redo/commits/main \
+            | jq -r '.sha' | cut -c1-10)
+          [ -n "$SHA" ] && [ "$SHA" != "null" ] || { echo "Failed to fetch SHA"; exit 1; }
+          echo "new=$SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Compare with current JitPack hash
+        id: compare
+        run: |
+          OLD=$(grep -hoP 'kotatsu-parsers-redo:\K[0-9a-f]{10}' shared/build.gradle.kts gradle/libs.versions.toml 2>/dev/null | head -n1 || true)
+          if [ -z "$OLD" ]; then
+            OLD=$(grep -hoP '\b[0-9a-f]{10}\b' gradle/libs.versions.toml 2>/dev/null | head -n1 || true)
+          fi
+          [ -n "$OLD" ] || { echo "Could not find current parser hash"; exit 1; }
+          echo "old=$OLD" >> "$GITHUB_OUTPUT"
+          if [ "$OLD" = "${{ steps.upstream.outputs.new }}" ]; then
+            echo "Already up to date"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Update hash in Gradle files
+        if: steps.compare.outputs.changed == 'true'
+        run: |
+          OLD="${{ steps.compare.outputs.old }}"
+          NEW="${{ steps.upstream.outputs.new }}"
+          for f in shared/build.gradle.kts gradle/libs.versions.toml; do
+            [ -f "$f" ] && sed -i "s/$OLD/$NEW/g" "$f"
+          done
+
+      - name: Update version, commit, tag and push
+        if: steps.compare.outputs.changed == 'true'
+        run: |
+          CUR=$(grep -m1 -oP 'packageVersion\s*=\s*"\K[0-9]+\.[0-9]+\.[0-9]+(-p[0-9]+)?' desktopApp/build.gradle.kts)
+          [ -n "$CUR" ] || { echo "Could not read packageVersion"; exit 1; }
+          BASE="${CUR%%-p*}"
+          if [[ "$CUR" == *-p* ]]; then N=$(( ${CUR##*-p} + 1 )); else N=1; fi
+          NEW_VER="${BASE}-p${N}"
+          TAG="v${NEW_VER}"
+
+          # Update packageVersion in desktopApp/build.gradle.kts and CURRENT_VERSION in AppUpdateChecker.kt
+          sed -i "s/packageVersion = \"$CUR\"/packageVersion = \"$NEW_VER\"/g" desktopApp/build.gradle.kts
+          UPDATER_FILE=$(find shared desktopApp -name "AppUpdateChecker.kt" | head -n1)
+          [ -n "$UPDATER_FILE" ] && sed -i "s/CURRENT_VERSION = \"$CUR\"/CURRENT_VERSION = \"$NEW_VER\"/g" "$UPDATER_FILE"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add shared/build.gradle.kts gradle/libs.versions.toml desktopApp/build.gradle.kts "$UPDATER_FILE" 2>/dev/null || true
+          git commit -m "chore: bump parsers to ${{ steps.upstream.outputs.new }} ($TAG)"
+
+          git tag "$TAG"
+          git push origin "HEAD:refs/heads/${{ github.ref_name }}"
+          git push origin "$TAG"
