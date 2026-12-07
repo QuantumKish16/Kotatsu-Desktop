@@ -22,13 +22,18 @@ jobs:
 
       - name: Fetch latest upstream commit
         id: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          SHA=$(curl -fsSL \
-            -H "Accept: application/vnd.github+json" \
-            -H "Authorization: Bearer ${{ github.token }}" \
-            https://api.github.com/repos/Kotatsu-Redo/kotatsu-parsers-redo/commits/master \
-            | jq -r '.sha' | cut -c1-10)
-          [ -n "$SHA" ] && [ "$SHA" != "null" ] || { echo "Failed to fetch SHA"; exit 1; }
+          SHA=$(gh api repos/Kotatsu-Redo/kotatsu-parsers-redo --jq '.default_branch' |
+            xargs -I{} gh api "repos/Kotatsu-Redo/kotatsu-parsers-redo/commits/{}" --jq '.sha' |
+            cut -c1-10)
+
+          if [ -z "$SHA" ] || [ "$SHA" = "null" ]; then
+            echo "Failed to fetch SHA"
+            exit 1
+          fi
+
           echo "new=$SHA" >> "$GITHUB_OUTPUT"
 
       - name: Compare with current JitPack hash
