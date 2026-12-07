@@ -26,7 +26,7 @@ jobs:
           SHA=$(curl -fsSL \
             -H "Accept: application/vnd.github+json" \
             -H "Authorization: Bearer ${{ github.token }}" \
-            https://api.github.com/repos/Kotatsu-Redo/kotatsu-parsers-redo/commits/main \
+            https://api.github.com/repos/Kotatsu-Redo/kotatsu-parsers-redo/commits/master \
             | jq -r '.sha' | cut -c1-10)
           [ -n "$SHA" ] && [ "$SHA" != "null" ] || { echo "Failed to fetch SHA"; exit 1; }
           echo "new=$SHA" >> "$GITHUB_OUTPUT"
