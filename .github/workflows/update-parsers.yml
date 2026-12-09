@@ -39,12 +39,13 @@ jobs:
       - name: Compare with current JitPack hash
         id: compare
         run: |
-          OLD=$(grep -hoP 'kotatsu-parsers-redo:\K[0-9a-f]{10}' shared/build.gradle.kts gradle/libs.versions.toml 2>/dev/null | head -n1 || true)
-          if [ -z "$OLD" ]; then
-            OLD=$(grep -hoP '\b[0-9a-f]{10}\b' gradle/libs.versions.toml 2>/dev/null | head -n1 || true)
-          fi
+          OLD=$(grep -hoP 'kotatsu-parsers-redo:master-\K[0-9a-f]{10}' \
+            shared/build.gradle.kts 2>/dev/null | head -n1 || true)
+
           [ -n "$OLD" ] || { echo "Could not find current parser hash"; exit 1; }
+
           echo "old=$OLD" >> "$GITHUB_OUTPUT"
+
           if [ "$OLD" = "${{ steps.upstream.outputs.new }}" ]; then
             echo "Already up to date"
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -57,9 +58,7 @@ jobs:
         run: |
           OLD="${{ steps.compare.outputs.old }}"
           NEW="${{ steps.upstream.outputs.new }}"
-          for f in shared/build.gradle.kts gradle/libs.versions.toml; do
-            [ -f "$f" ] && sed -i "s/$OLD/$NEW/g" "$f"
-          done
+          sed -i "s/master-${OLD}-/master-${NEW}-/g" shared/build.gradle.kts
 
       - name: Update version, commit, tag and push
         if: steps.compare.outputs.changed == 'true'
