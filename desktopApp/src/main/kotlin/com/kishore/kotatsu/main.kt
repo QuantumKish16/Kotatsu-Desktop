@@ -11,6 +11,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.HorizontalScrollbar
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.VerticalScrollbar
@@ -38,6 +39,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -109,7 +111,7 @@ import kotlin.time.Duration.Companion.milliseconds
 
 
 private enum class AppTab {
-    HISTORY, FAVORITES, BROWSE, DOWNLOADS, STATISTICS, SETTINGS
+    HISTORY, FAVORITES, UPDATES, BROWSE, DOWNLOADS, STATISTICS, SETTINGS
 }
 
 private enum class ReaderMode(val label: String) {
@@ -130,6 +132,13 @@ private enum class ReaderFitMode(val label: String, val contentScale: ContentSca
     FIT_SCREEN("Fit Screen", ContentScale.Fit),
     FIT_WIDTH("Fit Width", ContentScale.FillWidth),
     ORIGINAL("Original Size", ContentScale.None)
+}
+
+private enum class PageTransitionStyle(val label: String) {
+    NONE("None"),
+    SLIDE("Slide"),
+    FADE("Fade"),
+    CURL_DEPTH("Page Depth")
 }
 
 private fun extractChapterNumber(number: Float, title: String?): Float {
@@ -257,14 +266,36 @@ fun MangaCoverWithBadge(
     newChaptersCount: Int = 0,
     isDownloaded: Boolean = false,
     progressFraction: Float? = null,
+    showSnowCap: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val platformContext = LocalPlatformContext.current
+    val coverRequest = remember(coverUrl) {
+        val origin = coverUrl?.let {
+            runCatching {
+                val uri = java.net.URI(it)
+                if (!uri.scheme.isNullOrBlank() && !uri.host.isNullOrBlank()) "${uri.scheme}://${uri.host}/" else null
+            }.getOrNull()
+        }
+        val builder = ImageRequest.Builder(platformContext).data(coverUrl)
+        if (origin != null) {
+            builder.httpHeaders(NetworkHeaders.Builder().set("Referer", origin).build())
+        }
+        builder.build()
+    }
+
     Box(modifier = modifier) {
         AsyncImage(
-            model = coverUrl,
+            model = coverRequest,
             contentDescription = title,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
+        )
+
+        CoverSnowCapOverlay(
+            enabled = showSnowCap,
+            seed = title.hashCode(),
+            modifier = Modifier.align(Alignment.TopCenter)
         )
 
         // Top-Left: Offline / Downloaded Save Icon Badge
@@ -308,7 +339,6 @@ fun MangaCoverWithBadge(
         }
     }
 }
-
 
 @Composable
 private fun CoverProgressBadge(
@@ -554,6 +584,7 @@ fun Modifier.horizontalMouseWheelScroll(
 
 
 
+@OptIn(ExperimentalComposeUiApi::class)
 fun main() = application {
     val splashAnimThread = remember { startNativeSplashAnimation() }
     var userStore by remember { mutableStateOf<UserDataStore?>(null) }
@@ -561,6 +592,7 @@ fun main() = application {
     var appSettings by remember { mutableStateOf(AppSettings()) }
     var startupStatus by remember { mutableStateOf("Loading library & settings...") }
     var isWindowVisible by remember { mutableStateOf(true) }
+    var isReadingChapter by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -568,6 +600,26 @@ fun main() = application {
             val loadedSettings = loadedStore.getSettings()
             userStore = loadedStore
             appSettings = loadedSettings
+            val inSeason = isChristmasSeason()
+            val normalizedSettings = when {
+                // Auto-revert once Christmas season ends (after Jan 5)
+                loadedSettings.appThemeMode == AppThemeMode.CHRISTMAS.name && !inSeason -> {
+                    loadedSettings.copy(appThemeMode = loadedSettings.previousThemeMode.ifBlank { AppThemeMode.DARK.name })
+                }
+                // Auto-enable Christmas theme once in December (user can switch back anytime)
+                inSeason && !loadedSettings.christmasAutoOffered2026 -> {
+                    loadedSettings.copy(
+                        previousThemeMode = loadedSettings.appThemeMode,
+                        appThemeMode = AppThemeMode.CHRISTMAS.name,
+                        christmasAutoOffered2026 = true
+                    )
+                }
+                else -> loadedSettings
+            }
+            if (normalizedSettings != loadedSettings) {
+                loadedStore.updateSettings(normalizedSettings)
+            }
+            appSettings = normalizedSettings
 
             startupStatus = "Initializing manga sources..."
             val loadedService = MangaService().apply {
@@ -588,13 +640,6 @@ fun main() = application {
     val isBorderlessFullscreen = windowState.placement == WindowPlacement.Maximized ||
             windowState.placement == WindowPlacement.Fullscreen
 
-    fun toggleBorderlessFullscreen() {
-        windowState.placement = if (isBorderlessFullscreen) {
-            WindowPlacement.Floating
-        } else {
-            WindowPlacement.Maximized
-        }
-    }
 
     if (appSettings.runInBackgroundTray) {
         val fallbackTrayIcon = androidx.compose.ui.graphics.vector.rememberVectorPainter(Icons.AutoMirrored.Rounded.MenuBook)
@@ -628,7 +673,11 @@ fun main() = application {
             if (event.type == KeyEventType.KeyDown) {
                 when {
                     event.key == Key.F11 -> {
-                        toggleBorderlessFullscreen()
+                        windowState.placement = if (isBorderlessFullscreen) {
+                            WindowPlacement.Floating
+                        } else {
+                            WindowPlacement.Maximized
+                        }
                         true
                     }
                     event.key == Key.Escape && isBorderlessFullscreen -> {
@@ -642,8 +691,31 @@ fun main() = application {
             }
         }
     ) {
+        fun toggleMaximizeWindow() {
+            if (windowState.placement == WindowPlacement.Maximized ||
+                window.extendedState == java.awt.Frame.MAXIMIZED_BOTH
+            ) {
+                windowState.placement = WindowPlacement.Floating
+                window.extendedState = java.awt.Frame.NORMAL
+            } else {
+                windowState.placement = WindowPlacement.Maximized
+                window.extendedState = java.awt.Frame.MAXIMIZED_BOTH
+            }
+        }
         var availableAppUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
         var showAppUpdateDialog by remember { mutableStateOf(false) }
+        var isInstallingUpdate by remember { mutableStateOf(false) }
+        var updateInstallStatus by remember { mutableStateOf("") }
+        val appUpdateScope = rememberCoroutineScope()
+
+        LaunchedEffect(windowState.placement) {
+            window.extendedState = if (windowState.placement == WindowPlacement.Maximized) {
+                java.awt.Frame.MAXIMIZED_BOTH
+            } else {
+                java.awt.Frame.NORMAL
+            }
+        }
+
 
         LaunchedEffect(Unit) {
             if (appSettings.checkAppUpdatesOnStartup) {
@@ -665,7 +737,7 @@ fun main() = application {
                 if (e.id == java.awt.event.KeyEvent.KEY_PRESSED) {
                     when (e.keyCode) {
                         java.awt.event.KeyEvent.VK_F11 -> {
-                            toggleBorderlessFullscreen()
+                            toggleMaximizeWindow()
                             true
                         }
                         java.awt.event.KeyEvent.VK_ESCAPE -> {
@@ -689,10 +761,14 @@ fun main() = application {
             runCatching { rootFocusRequester.requestFocus() }
         }
 
+        val activeThemeMode = remember(appSettings.appThemeMode, appSettings.darkTheme) {
+            runCatching { AppThemeMode.valueOf(appSettings.appThemeMode) }
+                .getOrDefault(if (appSettings.darkTheme) AppThemeMode.DARK else AppThemeMode.LIGHT)
+        }
         MaterialTheme(
-            colorScheme = if (appSettings.darkTheme) darkColorScheme() else lightColorScheme()
+            colorScheme = resolveColorScheme(activeThemeMode, appSettings)
         ) {
-            Surface(
+        Surface(
                 modifier = Modifier
                     .fillMaxSize()
                     .focusRequester(rootFocusRequester)
@@ -707,9 +783,30 @@ fun main() = application {
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     Column(modifier = Modifier.fillMaxSize()) {
-                        // Custom Dark Title Bar
-                        if (!isBorderlessFullscreen) {
-                            WindowDraggableArea {
+                        //Dark Title Bar
+                        if (windowState.placement != WindowPlacement.Fullscreen) {
+                            var lastTitleClickMillis by remember { mutableStateOf(0L) }
+                            WindowDraggableArea(
+                                modifier = Modifier.onPointerEvent(
+                                    eventType = PointerEventType.Press,
+                                    pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial
+                                ) { event ->
+                                    if (event.buttons.isPrimaryPressed) {
+                                        val now = System.currentTimeMillis()
+                                        if (now - lastTitleClickMillis in 40L..350L) {
+                                            lastTitleClickMillis = 0L
+                                            windowState.placement =
+                                                if (windowState.placement == WindowPlacement.Maximized) {
+                                                    WindowPlacement.Floating
+                                                } else {
+                                                    WindowPlacement.Maximized
+                                                }
+                                        } else {
+                                            lastTitleClickMillis = now
+                                        }
+                                    }
+                                }
+                            ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -719,19 +816,34 @@ fun main() = application {
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    if (appIcon != null) {
-                                        Image(
-                                            painter = appIcon,
-                                            contentDescription = "Kotatsu Logo",
-                                            modifier = Modifier.size(18.dp).clip(RoundedCornerShape(4.dp))
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.MenuBook,
-                                            contentDescription = "Kotatsu Logo",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
+                                    // ... keep your logo, title text, and minimize/maximize/close IconButtons unchanged ...
+
+                                    Box(
+                                        modifier = Modifier.size(width = 24.dp, height = 24.dp),
+                                        contentAlignment = Alignment.BottomStart
+                                    ) {
+                                        if (appIcon != null) {
+                                            Image(
+                                                painter = appIcon,
+                                                contentDescription = "Kotatsu Logo",
+                                                modifier = Modifier.size(18.dp).clip(RoundedCornerShape(4.dp))
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                                                contentDescription = "Kotatsu Logo",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        if (activeThemeMode == AppThemeMode.CHRISTMAS) {
+                                            SantaHatBadge(
+                                                modifier = Modifier
+                                                    .size(13.dp)
+                                                    .align(Alignment.TopEnd)
+                                                    .offset(x = (-6).dp, y = 0.dp)
+                                            )
+                                        }
                                     }
                                     Text(
                                         text = "Kotatsu Desktop",
@@ -800,13 +912,30 @@ fun main() = application {
                                 TextButton(onClick = { showAppUpdateDialog = true }) {
                                     Text("What's New")
                                 }
-                                Button(
-                                    onClick = {
-                                        val targetUrl = AppUpdateChecker.getBestDownloadUrl(update)
-                                        openUrlCrossPlatform(targetUrl)
+                                if (isInstallingUpdate) {
+                                    Text(
+                                        text = updateInstallStatus,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                } else {
+                                    Button(
+                                        onClick = {
+                                            isInstallingUpdate = true
+                                            appUpdateScope.launch {
+                                                AppUpdateChecker.downloadAndInstallUpdate(update) { _, status ->
+                                                    updateInstallStatus = status
+                                                }.onSuccess {
+                                                    exitApplication()
+                                                }.onFailure {
+                                                    isInstallingUpdate = false
+                                                    openUrlCrossPlatform(AppUpdateChecker.getBestDownloadUrl(update))
+                                                }
+                                            }
+                                        }
+                                    ) {
+                                        Text("Install & Restart")
                                     }
-                                ) {
-                                    Text("Download")
                                 }
                                 IconButton(
                                     onClick = { availableAppUpdate = null },
@@ -817,8 +946,6 @@ fun main() = application {
                             }
                         }
                     }
-
-
 
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         val readyStore = userStore
@@ -839,7 +966,8 @@ fun main() = application {
                                     preloadedService = readyService!!,
                                     appSettings = appSettings,
                                     isFullscreen = isBorderlessFullscreen,
-                                    onToggleFullscreen = { toggleBorderlessFullscreen() },
+                                    onToggleFullscreen = {toggleMaximizeWindow()},
+                                    onReadingStateChanged = { isReadingChapter = it },
                                     onSettingsChanged = { updated ->
                                         readyStore.updateSettings(updated)
                                         appSettings = updated
@@ -943,7 +1071,14 @@ fun main() = application {
                     }
 
                 }
-                }
+            AnimatedVisibility(
+                visible = appSettings.christmasSnowEnabled && !isReadingChapter,
+                enter = fadeIn(animationSpec = androidx.compose.animation.core.tween(durationMillis = 500)),
+                exit = fadeOut(animationSpec = androidx.compose.animation.core.tween(durationMillis = 450))
+            ) {
+                ChristmasSnowOverlay()
+            }
+        }
                 if (showAppUpdateDialog && availableAppUpdate != null) {
                     val update = availableAppUpdate!!
                     AlertDialog(
@@ -973,14 +1108,32 @@ fun main() = application {
                             }
                         },
                         confirmButton = {
-                            Button(
-                                onClick = {
-                                    val targetUrl = AppUpdateChecker.getBestDownloadUrl(update)
-                                    openUrlCrossPlatform(targetUrl)
-                                    showAppUpdateDialog = false
+                            if (isInstallingUpdate) {
+                                Text(
+                                    text = updateInstallStatus,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(end = 8.dp)
+                                )
+                            } else {
+                                Button(
+                                    onClick = {
+                                        isInstallingUpdate = true
+                                        appUpdateScope.launch {
+                                            AppUpdateChecker.downloadAndInstallUpdate(update) { _, status ->
+                                                updateInstallStatus = status
+                                            }.onSuccess {
+                                                exitApplication()
+                                            }.onFailure {
+                                                isInstallingUpdate = false
+                                                openUrlCrossPlatform(AppUpdateChecker.getBestDownloadUrl(update))
+                                                showAppUpdateDialog = false
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Text("Install & Restart")
                                 }
-                            ) {
-                                Text(if (update.msiDownloadUrl != null) "Download Installer (.msi)" else "Open Release Page")
                             }
                         },
                         dismissButton = {
@@ -1019,7 +1172,8 @@ fun KotatsuApp(
     appSettings: AppSettings,
     onSettingsChanged: (AppSettings) -> Unit,
     isFullscreen: Boolean = false,
-    onToggleFullscreen: () -> Unit = {}
+    onToggleFullscreen: () -> Unit = {},
+    onReadingStateChanged: (Boolean) -> Unit = {},
 ) {
     LaunchedEffect(
         appSettings.proxyEnabled,
@@ -1113,6 +1267,13 @@ fun KotatsuApp(
                         )
                         updatedTitles.add("${result.savedManga.title} (+$diff)")
                         totalNewChapters += diff
+                        val latestChTitle = freshChapters.lastOrNull()?.title
+                            ?: freshChapters.firstOrNull()?.title.orEmpty()
+                        userStore.recordUpdateFeedItem(
+                            manga = result.savedManga,
+                            newChaptersCount = diff,
+                            latestChapterTitle = latestChTitle
+                        )
                     } else if (latestCount > 0 && baseline == 0) {
                         userStore.updateFavoriteNewChapterCount(
                             mangaId = result.savedManga.id,
@@ -1172,7 +1333,9 @@ fun KotatsuApp(
 
     val currentReader = readerState
     val currentPair = selectedMangaPair
-
+    LaunchedEffect(currentReader != null && currentPair != null) {
+        onReadingStateChanged(currentReader != null && currentPair != null)
+    }
     when {
         currentReader != null && currentPair != null -> {
             val (manga, allChapters, chapterIndex) = currentReader
@@ -1268,6 +1431,30 @@ fun KotatsuApp(
                                 contentDescription = "Favorites"
                             )
                         }, label = { Text("Favorites") }, alwaysShowLabel = false
+                    )
+
+                    val unreadFeedCount = remember(favoritesList, historyList) {
+                        userStore.getUpdateFeed().size
+                    }
+                    NavigationRailItem(
+                        selected = activeTab == AppTab.UPDATES,
+                        onClick = {
+                            refreshUserData()
+                            activeTab = AppTab.UPDATES
+                        },
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (unreadFeedCount > 0) {
+                                        Badge { Text(if (unreadFeedCount > 99) "99+" else "$unreadFeedCount") }
+                                    }
+                                }
+                            ) {
+                                Icon(Icons.Rounded.Notifications, contentDescription = "Updates")
+                            }
+                        },
+                        label = { Text("Updates") },
+                        alwaysShowLabel = false
                     )
 
                     NavigationRailItem(
@@ -1432,7 +1619,7 @@ fun KotatsuApp(
                                 Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Text(text = msg, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                                 TextButton(onClick = {
-                                    activeTab = AppTab.FAVORITES
+                                    activeTab = AppTab.UPDATES
                                     updateBannerText = null
                                 }) {
                                     Text("View")
@@ -1460,7 +1647,8 @@ fun KotatsuApp(
                                 if (manga != null && src != null) {
                                     selectedMangaPair = manga to src
                                 }
-                            })
+                            },
+                            showSnowCap = appSettings.christmasSnowEnabled)
 
                         AppTab.FAVORITES -> SavedLibraryScreen(
                             title = "Saved Favorites",
@@ -1477,7 +1665,8 @@ fun KotatsuApp(
                                 if (manga != null && src != null) {
                                     selectedMangaPair = manga to src
                                 }
-                            })
+                            },
+                            showSnowCap = appSettings.christmasSnowEnabled)
 
                         AppTab.BROWSE -> MangaSearchScreen(
                             service = preloadedService,
@@ -1518,6 +1707,25 @@ fun KotatsuApp(
                                 }
                             })
 
+                        AppTab.UPDATES -> UpdatesFeedScreen(
+                            userStore = userStore,
+                            service = preloadedService,
+                            appSettings = appSettings,
+                            onSettingsChanged = onSettingsChanged,
+                            onDataChanged = { refreshUserData() },
+                            onOpenMangaById = { mangaId ->
+                                userStore.clearFavoriteNewChapterBadge(mangaId)
+                                userStore.removeUpdateFeedItem(mangaId)
+                                refreshUserData()
+                                val saved = userStore.getFavorites().find { it.id == mangaId }
+                                    ?: userStore.getHistory().find { it.manga.id == mangaId }?.manga
+                                val manga = saved?.toKotatsuManga()
+                                val src = saved?.let { runCatching { MangaParserSource.valueOf(it.sourceName) }.getOrNull() }
+                                if (manga != null && src != null) {
+                                    selectedMangaPair = manga to src
+                                }
+                            }
+                        )
                     }
                 }
             }
@@ -1741,19 +1949,282 @@ fun SettingsScreen(
 
             when (currentScreen) {
                 SettingsSubScreen.APPEARANCE -> {
+                    var showCustomThemeDialog by remember { mutableStateOf(false) }
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column {
-                                    Text("Dark Mode", style = MaterialTheme.typography.bodyLarge)
-                                    Text("Switch between light and dark desktop theme", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("App Theme", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    val visibleThemes = AppThemeMode.entries.filter { !it.isSeasonal || isChristmasSeason() }
+                                    visibleThemes.forEach { mode ->
+                                        FilterChip(
+                                            selected = appSettings.appThemeMode == mode.name,
+                                            onClick = {
+                                                val prev = if (mode == AppThemeMode.CHRISTMAS) appSettings.appThemeMode else appSettings.previousThemeMode
+                                                onSettingsChanged(
+                                                    appSettings.copy(
+                                                        appThemeMode = mode.name,
+                                                        previousThemeMode = prev,
+                                                        darkTheme = mode != AppThemeMode.LIGHT
+                                                    )
+                                                )
+                                                if (mode == AppThemeMode.CUSTOM) {
+                                                    showCustomThemeDialog = true
+                                                }
+                                            },
+                                            label = { Text(mode.label) }
+                                        )
+                                    }
+                                    if (appSettings.appThemeMode == AppThemeMode.CUSTOM.name) {
+                                        OutlinedButton(onClick = { showCustomThemeDialog = true }) {
+                                            Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Edit Custom RGB Colors")
+                                        }
+                                    }
                                 }
-                                Switch(checked = appSettings.darkTheme, onCheckedChange = { onSettingsChanged(appSettings.copy(darkTheme = it)) })
+                                if (showCustomThemeDialog) {
+                                    // 0 = Primary Accent, 1 = Secondary Accent, 2 = Background, 3 = Card Surface
+                                    var activeTarget by remember { mutableStateOf(0) }
+
+                                    val targetLabels = listOf("Primary Accent", "Secondary", "Background", "Card Surface")
+                                    val currentTargetArgb: Long = when (activeTarget) {
+                                        0 -> appSettings.customPrimaryColor
+                                        1 -> appSettings.customSecondaryColor
+                                        2 -> appSettings.customBackgroundColor
+                                        else -> appSettings.customCardColor
+                                    }
+
+                                    val rVal = ((currentTargetArgb shr 16) and 0xFF).toInt()
+                                    val gVal = ((currentTargetArgb shr 8) and 0xFF).toInt()
+                                    val bVal = (currentTargetArgb and 0xFF).toInt()
+
+                                    var hexInput by remember(activeTarget, currentTargetArgb) {
+                                        mutableStateOf(String.format("#%02X%02X%02X", rVal, gVal, bVal))
+                                    }
+
+                                    fun applyColorToActiveTarget(newArgb: Long) {
+                                        val updated = when (activeTarget) {
+                                            0 -> appSettings.copy(appThemeMode = AppThemeMode.CUSTOM.name, customPrimaryColor = newArgb)
+                                            1 -> appSettings.copy(appThemeMode = AppThemeMode.CUSTOM.name, customSecondaryColor = newArgb)
+                                            2 -> appSettings.copy(
+                                                appThemeMode = AppThemeMode.CUSTOM.name,
+                                                customBackgroundColor = newArgb,
+                                                darkTheme = Color(newArgb.toInt()).luminance() <= 0.5f
+                                            )
+                                            else -> appSettings.copy(appThemeMode = AppThemeMode.CUSTOM.name, customCardColor = newArgb)
+                                        }
+                                        onSettingsChanged(updated)
+                                    }
+
+                                    fun updateRgb(r: Int, g: Int, b: Int) {
+                                        val argb = (0xFFL shl 24) or ((r.coerceIn(0, 255).toLong()) shl 16) or
+                                                ((g.coerceIn(0, 255).toLong()) shl 8) or (b.coerceIn(0, 255).toLong())
+                                        applyColorToActiveTarget(argb)
+                                    }
+
+                                    val quickPresets = listOf(
+                                        "Sky Blue" to 0xFF82B1FF,
+                                        "Crimson" to 0xFFFF5A5F,
+                                        "Emerald" to 0xFF6BCB9A,
+                                        "Sakura" to 0xFFFF80AB,
+                                        "Violet" to 0xFFB388FF,
+                                        "Amber" to 0xFFFFD54F,
+                                        "Slate Dark" to 0xFF10141B,
+                                        "Pure Black" to 0xFF000000,
+                                        "Warm Paper" to 0xFFF6F2E9,
+                                        "Clean White" to 0xFFFFFFFF
+                                    )
+
+                                    AlertDialog(
+                                        onDismissRequest = { showCustomThemeDialog = false },
+                                        title = {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Icon(Icons.Rounded.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                                Text("Custom Theme Studio", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                                            }
+                                        },
+                                        text = {
+                                            Column(
+                                                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                                            ) {
+                                                // 1. Choose which part of the UI to edit
+                                                Text("Select Color Slot to Edit", style = MaterialTheme.typography.labelLarge)
+                                                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                                    targetLabels.forEachIndexed { index, label ->
+                                                        val slotColor = when (index) {
+                                                            0 -> Color(appSettings.customPrimaryColor.toInt())
+                                                            1 -> Color(appSettings.customSecondaryColor.toInt())
+                                                            2 -> Color(appSettings.customBackgroundColor.toInt())
+                                                            else -> Color(appSettings.customCardColor.toInt())
+                                                        }
+                                                        SegmentedButton(
+                                                            selected = activeTarget == index,
+                                                            onClick = { activeTarget = index },
+                                                            shape = SegmentedButtonDefaults.itemShape(index = index, count = targetLabels.size),
+                                                            icon = {
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .size(12.dp)
+                                                                        .clip(androidx.compose.foundation.shape.CircleShape)
+                                                                        .background(slotColor)
+                                                                )
+                                                            },
+                                                            label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                                        )
+                                                    }
+                                                }
+
+                                                // 2. Live Preview Swatch + #HEX Input
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(48.dp)
+                                                            .clip(RoundedCornerShape(10.dp))
+                                                            .background(Color(currentTargetArgb.toInt()))
+                                                    )
+                                                    OutlinedTextField(
+                                                        value = hexInput,
+                                                        onValueChange = { raw ->
+                                                            hexInput = raw
+                                                            val cleaned = raw.trim().removePrefix("#")
+                                                            if (cleaned.length == 6) {
+                                                                cleaned.toLongOrNull(16)?.let { rgb ->
+                                                                    applyColorToActiveTarget(0xFF000000L or rgb)
+                                                                }
+                                                            }
+                                                        },
+                                                        label = { Text("Hex Color (#RRGGBB)") },
+                                                        singleLine = true,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                }
+
+                                                // 3. Red, Green, Blue Sliders
+                                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                        Text("Red (R)", style = MaterialTheme.typography.labelMedium, color = Color(0xFFFF6B6B))
+                                                        Text("$rVal", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                                    }
+                                                    Slider(
+                                                        value = rVal.toFloat(),
+                                                        onValueChange = { updateRgb(it.toInt(), gVal, bVal) },
+                                                        valueRange = 0f..255f,
+                                                        colors = SliderDefaults.colors(
+                                                            thumbColor = Color(0xFFFF5252),
+                                                            activeTrackColor = Color(0xFFFF5252)
+                                                        )
+                                                    )
+
+                                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                        Text("Green (G)", style = MaterialTheme.typography.labelMedium, color = Color(0xFF6BCB9A))
+                                                        Text("$gVal", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                                    }
+                                                    Slider(
+                                                        value = gVal.toFloat(),
+                                                        onValueChange = { updateRgb(rVal, it.toInt(), bVal) },
+                                                        valueRange = 0f..255f,
+                                                        colors = SliderDefaults.colors(
+                                                            thumbColor = Color(0xFF4CAF50),
+                                                            activeTrackColor = Color(0xFF4CAF50)
+                                                        )
+                                                    )
+
+                                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                        Text("Blue (B)", style = MaterialTheme.typography.labelMedium, color = Color(0xFF82B1FF))
+                                                        Text("$bVal", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                                    }
+                                                    Slider(
+                                                        value = bVal.toFloat(),
+                                                        onValueChange = { updateRgb(rVal, gVal, it.toInt()) },
+                                                        valueRange = 0f..255f,
+                                                        colors = SliderDefaults.colors(
+                                                            thumbColor = Color(0xFF448AFF),
+                                                            activeTrackColor = Color(0xFF448AFF)
+                                                        )
+                                                    )
+                                                }
+
+                                                // 4. Quick One-Tap Swatches for the active slot
+                                                Text("Quick Swatches", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.secondary)
+                                                FlowRow(
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    quickPresets.forEach { (name, argb) ->
+                                                        FilterChip(
+                                                            selected = currentTargetArgb == argb,
+                                                            onClick = { applyColorToActiveTarget(argb) },
+                                                            leadingIcon = {
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .size(12.dp)
+                                                                        .clip(androidx.compose.foundation.shape.CircleShape)
+                                                                        .background(Color(argb.toInt()))
+                                                                )
+                                                            },
+                                                            label = { Text(name) }
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        confirmButton = {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                OutlinedButton(
+                                                    onClick = {
+                                                        onSettingsChanged(
+                                                            appSettings.copy(
+                                                                appThemeMode = AppThemeMode.CUSTOM.name,
+                                                                customPrimaryColor = 0xFF82B1FF,
+                                                                customSecondaryColor = 0xFF80CBC4,
+                                                                customBackgroundColor = 0xFF10131A,
+                                                                customCardColor = 0xFF1B202C,
+                                                                darkTheme = true
+                                                            )
+                                                        )
+                                                    }
+                                                ) {
+                                                    Text("Reset Default")
+                                                }
+                                                Button(onClick = { showCustomThemeDialog = false }) {
+                                                    Text("Done")
+                                                }
+                                            }
+                                        }
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Falling Snow Overlay", style = MaterialTheme.typography.bodyLarge)
+                                        Text(
+                                            "Show gentle falling snowflakes across library screens (fades out while reading)",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                    }
+                                    Switch(
+                                        checked = appSettings.christmasSnowEnabled,
+                                        onCheckedChange = { onSettingsChanged(appSettings.copy(christmasSnowEnabled = it)) }
+                                    )
+                                }
                             }
+
                             HorizontalDivider()
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1805,6 +2276,17 @@ fun SettingsScreen(
                                         selected = appSettings.defaultReaderModeName == mode.name,
                                         onClick = { onSettingsChanged(appSettings.copy(defaultReaderModeName = mode.name)) },
                                         label = { Text(mode.label) }
+                                    )
+                                }
+                            }
+                            HorizontalDivider()
+                            Text("Page Turn Animation", style = MaterialTheme.typography.bodyLarge)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                PageTransitionStyle.entries.forEach { style ->
+                                    FilterChip(
+                                        selected = appSettings.pageTransitionStyle == style.name,
+                                        onClick = { onSettingsChanged(appSettings.copy(pageTransitionStyle = style.name)) },
+                                        label = { Text(style.label) }
                                     )
                                 }
                             }
@@ -3152,13 +3634,27 @@ fun SourceSelectorDropdown(
 
 @Composable
 fun MangaCoverImage(
-    coverUrl: String?, refererUrl: String, contentDescription: String, modifier: Modifier = Modifier
+    coverUrl: String?,
+    refererUrl: String,
+    contentDescription: String,
+    modifier: Modifier = Modifier
 ) {
     val platformContext = LocalPlatformContext.current
-    val imageRequest = remember(coverUrl, refererUrl) {
-        ImageRequest.Builder(platformContext).data(coverUrl).httpHeaders(
-            NetworkHeaders.Builder().set("Referer", refererUrl).build()
-        ).build()
+    val rootReferer = remember(refererUrl, coverUrl) {
+        val candidate = if (refererUrl.startsWith("http", ignoreCase = true)) refererUrl else coverUrl.orEmpty()
+        runCatching {
+            val uri = java.net.URI(candidate)
+            if (!uri.scheme.isNullOrBlank() && !uri.host.isNullOrBlank()) {
+                "${uri.scheme}://${uri.host}/"
+            } else null
+        }.getOrNull() ?: refererUrl
+    }
+    val imageRequest = remember(coverUrl, rootReferer) {
+        val builder = ImageRequest.Builder(platformContext).data(coverUrl)
+        if (rootReferer.startsWith("http", ignoreCase = true)) {
+            builder.httpHeaders(NetworkHeaders.Builder().set("Referer", rootReferer).build())
+        }
+        builder.build()
     }
     AsyncImage(
         model = imageRequest,
@@ -3242,7 +3738,7 @@ fun MangaSearchScreen(
             statusText = "Searching ${targets.size} sources for \"$searchQuery\"..."
             try {
                 service.searchAcrossSources(
-                    sourcesToSearch = targets, query = searchQuery, sortOrder = selectedSort, hideNsfw = hideNsfw
+                    sourcesToSearch = targets, query = searchQuery, sortOrder = selectedSort, hideNsfw = effectiveHideNsfw
                 ).collect { hit ->
                     val wasEmpty = multiSourceResults.isEmpty()
                     multiSourceResults = multiSourceResults + (hit.source to hit.results)
@@ -3279,7 +3775,7 @@ fun MangaSearchScreen(
                     query = searchQuery,
                     selectedTags = tagsToUse,
                     sortOrder = sortToUse,
-                    hideNsfw = hideNsfw
+                    hideNsfw = effectiveHideNsfw
                 )
                 multiSourceResults = mapOf(targetSource to results)
                 viewedSource = targetSource
@@ -3543,7 +4039,8 @@ fun SavedLibraryScreen(
     userStore: UserDataStore,
     downloadManager: ChapterDownloadManager,
     onDataChanged: () -> Unit,
-    onOpenManga: (SavedManga) -> Unit
+    onOpenManga: (SavedManga) -> Unit,
+    showSnowCap: Boolean = false
 ) {
     val scope = rememberCoroutineScope()
     var isCheckingUpdates by remember { mutableStateOf(false) }
@@ -3730,10 +4227,12 @@ fun SavedLibraryScreen(
                                     newChaptersCount = newCount,
                                     isDownloaded = isDownloaded,
                                     progressFraction = if (cachedChapters.isNotEmpty()) favProgress else null,
+                                    showSnowCap = showSnowCap,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(190.dp)
-                                        .clip(RoundedCornerShape(8.dp))
+                                        .clip(RoundedCornerShape(8.dp)),
+
                                 )
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(
@@ -3842,6 +4341,7 @@ fun SavedLibraryScreen(
                                     title = saved.title,
                                     newChaptersCount = newCount,
                                     progressFraction = if (cachedChapters.isNotEmpty()) favProgress else null,
+                                    showSnowCap = showSnowCap,
                                     modifier = Modifier
                                         .width(65.dp)
                                         .height(95.dp)
@@ -4001,6 +4501,240 @@ fun SavedLibraryScreen(
     }
 }
 
+@OptIn(DirectParsersAccess::class)
+@Composable
+fun UpdatesFeedScreen(
+    userStore: UserDataStore,
+    service: MangaService,
+    appSettings: AppSettings,
+    onSettingsChanged: (AppSettings) -> Unit,
+    onDataChanged: () -> Unit,
+    onOpenMangaById: (Long) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var feedTick by remember { mutableStateOf(0) }
+    var feedMenuExpanded by remember { mutableStateOf(false) }
+    var isCheckingFeeds by remember { mutableStateOf(false) }
+    var feedStatusText by remember { mutableStateOf<String?>(null) }
+
+    val feedItems = remember(feedTick) { userStore.getUpdateFeed() }
+
+    fun runFeedScanNow() {
+        if (isCheckingFeeds) return
+        scope.launch {
+            isCheckingFeeds = true
+            val watched = userStore.getWatchedTitlesForUpdateCheck(appSettings.notifyAllTitles)
+            if (watched.isEmpty()) {
+                feedStatusText = "No watched titles in Favorites or History yet."
+                isCheckingFeeds = false
+                return@launch
+            }
+            var checked = 0
+            var totalNew = 0
+            feedStatusText = "Checking ${watched.size} title(s) for new chapters..."
+
+            service.checkFavoritesForUpdates(watched).collect { res ->
+                checked++
+                val freshCh = res.freshDetails.chapters.orEmpty()
+                val added = userStore.updateCachedDetails(
+                    manga = res.freshDetails,
+                    source = res.source,
+                    freshChapters = freshCh,
+                    isBackgroundUpdateCheck = true
+                )
+                val baseline = res.savedManga.lastCheckedChapterCount
+                val countDiff = if (baseline > 0) (freshCh.size - baseline).coerceAtLeast(0) else 0
+                val diff = maxOf(added, countDiff)
+
+                if (diff > 0) {
+                    totalNew += diff
+                    userStore.updateFavoriteNewChapterCount(
+                        mangaId = res.savedManga.id,
+                        newCount = res.savedManga.newChaptersCount + diff,
+                        latestTotalChapters = freshCh.size
+                    )
+                    val latestTitle = freshCh.lastOrNull()?.title ?: freshCh.firstOrNull()?.title.orEmpty()
+                    userStore.recordUpdateFeedItem(res.savedManga, diff, latestTitle)
+                } else if (freshCh.isNotEmpty() && baseline == 0) {
+                    userStore.updateFavoriteNewChapterCount(
+                        mangaId = res.savedManga.id,
+                        newCount = res.savedManga.newChaptersCount,
+                        latestTotalChapters = freshCh.size
+                    )
+                }
+                feedTick++
+                feedStatusText = "Checked $checked / ${watched.size} • Found $totalNew new chapter(s)..."
+            }
+
+            onSettingsChanged(appSettings.copy(lastAutoUpdateCheckMillis = System.currentTimeMillis()))
+            onDataChanged()
+            feedTick++
+            feedStatusText = if (totalNew > 0) {
+                "Done! Found $totalNew new chapter(s)."
+            } else {
+                "All ${watched.size} watched titles are up to date!"
+            }
+            isCheckingFeeds = false
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column {
+                Text("Chapter Updates", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "${feedItems.size} updated series in feed",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    enabled = !isCheckingFeeds,
+                    onClick = { runFeedScanNow() }
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (isCheckingFeeds) "Checking..." else "Check for Feeds")
+                }
+
+                // Dropdown Menu for Feed Actions (Check for Feeds & Clear Updates)
+                Box {
+                    IconButton(onClick = { feedMenuExpanded = true }) {
+                        Icon(Icons.Rounded.MoreVert, contentDescription = "Feed options")
+                    }
+                    DropdownMenu(
+                        expanded = feedMenuExpanded,
+                        onDismissRequest = { feedMenuExpanded = false },
+                        modifier = Modifier.width(220.dp)
+                    ) {
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
+                            text = { Text("Check for Feeds") },
+                            enabled = !isCheckingFeeds,
+                            onClick = {
+                                feedMenuExpanded = false
+                                runFeedScanNow()
+                            }
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        DropdownMenuItem(
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.DeleteSweep,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            },
+                            text = { Text("Clear All Updates", color = MaterialTheme.colorScheme.error) },
+                            enabled = feedItems.isNotEmpty(),
+                            onClick = {
+                                userStore.clearAllUpdateFeed()
+                                feedTick++
+                                onDataChanged()
+                                feedStatusText = "Cleared all chapter updates."
+                                feedMenuExpanded = false
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        feedStatusText?.let { msg ->
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = msg,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        if (feedItems.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(
+                        Icons.Rounded.NotificationsNone,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(48.dp)
+                    )
+                    Text("No new chapter updates yet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Click 'Check for Feeds' above or enable background checks in Settings → Updates.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+            }
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(feedItems, key = { it.id }) { item ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth().clickable {
+                            onOpenMangaById(item.mangaId)
+                        }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            MangaCoverWithBadge(
+                                coverUrl = item.coverUrl,
+                                title = item.mangaTitle,
+                                newChaptersCount = item.newChaptersCount,
+                                modifier = Modifier.width(60.dp).height(88.dp).clip(RoundedCornerShape(8.dp))
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = item.mangaTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (item.latestChapterTitle.isNotBlank()) {
+                                    Text(
+                                        text = "Latest: ${item.latestChapterTitle}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = "${item.sourceName} • ${formatHistoryDateHeader(item.foundAt)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    userStore.clearFavoriteNewChapterBadge(item.mangaId)
+                                    userStore.removeUpdateFeedItem(item.mangaId)
+                                    feedTick++
+                                    onDataChanged()
+                                }
+                            ) {
+                                Icon(Icons.Rounded.Done, contentDescription = "Mark as read")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun FavoriteItemContextMenu(
     expanded: Boolean,
@@ -4080,7 +4814,8 @@ fun ReadingHistoryScreen(
     service: MangaService,
     downloadManager: ChapterDownloadManager,
     onDataChanged: () -> Unit,
-    onOpenEntry: (ReadingHistoryEntry) -> Unit
+    onOpenEntry: (ReadingHistoryEntry) -> Unit,
+    showSnowCap: Boolean = false,
 ) {
     val groupedHistory = remember(history) {
         history.groupBy { formatHistoryDateHeader(it.updatedAt) }
@@ -4157,6 +4892,7 @@ fun ReadingHistoryScreen(
                                                                     newChaptersCount = newCount,
                                                                     isDownloaded = isDownloaded,
                                                                     progressFraction = if (cachedChapters.isNotEmpty()) progress else null,
+                                                                    showSnowCap = showSnowCap,
                                                                     modifier = Modifier.fillMaxWidth().aspectRatio(0.68f).clip(RoundedCornerShape(8.dp))
                                                                 )
 
@@ -4237,6 +4973,7 @@ fun ReadingHistoryScreen(
                                                     newChaptersCount = newCount,
                                                     isDownloaded = isDownloaded,
                                                     progressFraction = if (cachedChapters.isNotEmpty()) progress else null,
+                                                    showSnowCap = showSnowCap,
                                                     modifier = Modifier.width(65.dp).height(95.dp).clip(RoundedCornerShape(8.dp))
                                                 )
                                             }
@@ -7136,75 +7873,125 @@ fun MangaReaderScreen(
                 }
             }
 
-            readerMode == ReaderMode.SINGLE -> {
-                val activePage = pages.getOrNull(currentPageIndex)
-                if (activePage != null) {
-                    MangaPageImage(
-                        page = activePage,
-                        source = source,
-                        refererUrl = manga.publicUrl,
-                        service = service,
-                        appSettings = appSettings,
-                        contentScale = fitMode.contentScale,
-                        colorFilter = activeColorFilter,
-                        modifier = Modifier.fillMaxSize().graphicsLayer {
-                            scaleX = zoomScale
-                            scaleY = zoomScale
-                            translationX = panOffset.x
-                            translationY = panOffset.y
-                        }
-                    )
+            readerMode == ReaderMode.SINGLE || readerMode == ReaderMode.DOUBLE -> {
+                val transitionStyle = remember(appSettings.pageTransitionStyle) {
+                    runCatching { PageTransitionStyle.valueOf(appSettings.pageTransitionStyle) }
+                        .getOrDefault(PageTransitionStyle.SLIDE)
                 }
-            }
 
-            readerMode == ReaderMode.DOUBLE -> {
-                val firstPage = pages.getOrNull(currentPageIndex)
-                if (firstPage != null) {
-                    val secondPage = pages.getOrNull(currentPageIndex + 1)
-                    val leftPage = if (isRightToLeft) secondPage else firstPage
-                    val rightPage = if (isRightToLeft) firstPage else secondPage
-                    Row(
-                        modifier = Modifier.fillMaxSize().graphicsLayer {
-                            scaleX = zoomScale
-                            scaleY = zoomScale
-                            translationX = panOffset.x
-                            translationY = panOffset.y
-                        }, horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (leftPage != null) {
-                            MangaPageImage(
-                                page = leftPage,
-                                source = source,
-                                refererUrl = manga.publicUrl,
-                                service = service,
-                                appSettings = appSettings,
-                                contentScale = fitMode.contentScale,
-                                colorFilter = activeColorFilter,
-                                alignment = Alignment.CenterEnd,
-                                modifier = Modifier.weight(1f).fillMaxHeight()
-                            )
-                        } else {
-                            Spacer(modifier = Modifier.weight(1f))
+                androidx.compose.animation.AnimatedContent(
+                    targetState = currentPageIndex,
+                    transitionSpec = {
+                        val goingForward = targetState > initialState
+                        val dirSign = if (goingForward != isRightToLeft) 1 else -1
+                        when (transitionStyle) {
+                            PageTransitionStyle.NONE -> {
+                                androidx.compose.animation.EnterTransition.None togetherWith
+                                        androidx.compose.animation.ExitTransition.None
+                            }
+                            PageTransitionStyle.FADE -> {
+                                fadeIn(androidx.compose.animation.core.tween(200)) togetherWith
+                                        fadeOut(androidx.compose.animation.core.tween(200))
+                            }
+                            PageTransitionStyle.SLIDE -> {
+                                (androidx.compose.animation.slideInHorizontally(
+                                    animationSpec = androidx.compose.animation.core.tween(240),
+                                    initialOffsetX = { fullWidth -> dirSign * fullWidth }
+                                ) + fadeIn(androidx.compose.animation.core.tween(180))) togetherWith
+                                        (androidx.compose.animation.slideOutHorizontally(
+                                            animationSpec = androidx.compose.animation.core.tween(240),
+                                            targetOffsetX = { fullWidth -> -dirSign * fullWidth }
+                                        ) + fadeOut(androidx.compose.animation.core.tween(180)))
+                            }
+                            PageTransitionStyle.CURL_DEPTH -> {
+                                (androidx.compose.animation.slideInHorizontally(
+                                    animationSpec = androidx.compose.animation.core.tween(260),
+                                    initialOffsetX = { fullWidth -> dirSign * (fullWidth / 3) }
+                                ) + androidx.compose.animation.scaleIn(
+                                    initialScale = 0.94f,
+                                    animationSpec = androidx.compose.animation.core.tween(260)
+                                ) + fadeIn(androidx.compose.animation.core.tween(220))) togetherWith
+                                        (androidx.compose.animation.scaleOut(
+                                            targetScale = 0.92f,
+                                            animationSpec = androidx.compose.animation.core.tween(260)
+                                        ) + fadeOut(androidx.compose.animation.core.tween(220)))
+                            }
                         }
-                        if (rightPage != null) {
+                    },
+                    label = "ReaderPageTransition",
+                    modifier = Modifier.fillMaxSize()
+                ) { animatedPageIndex ->
+                    if (readerMode == ReaderMode.SINGLE) {
+                        val activePage = pages.getOrNull(animatedPageIndex)
+                        if (activePage != null) {
                             MangaPageImage(
-                                page = rightPage,
+                                page = activePage,
                                 source = source,
                                 refererUrl = manga.publicUrl,
                                 service = service,
                                 appSettings = appSettings,
                                 contentScale = fitMode.contentScale,
                                 colorFilter = activeColorFilter,
-                                alignment = Alignment.CenterStart,
-                                modifier = Modifier.weight(1f).fillMaxHeight()
+                                modifier = Modifier.fillMaxSize().graphicsLayer {
+                                    scaleX = zoomScale
+                                    scaleY = zoomScale
+                                    translationX = panOffset.x
+                                    translationY = panOffset.y
+                                }
                             )
-                        } else {
-                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    } else {
+                        val firstPage = pages.getOrNull(animatedPageIndex)
+                        if (firstPage != null) {
+                            val secondPage = pages.getOrNull(animatedPageIndex + 1)
+                            val leftPage = if (isRightToLeft) secondPage else firstPage
+                            val rightPage = if (isRightToLeft) firstPage else secondPage
+                            Row(
+                                modifier = Modifier.fillMaxSize().graphicsLayer {
+                                    scaleX = zoomScale
+                                    scaleY = zoomScale
+                                    translationX = panOffset.x
+                                    translationY = panOffset.y
+                                },
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (leftPage != null) {
+                                    MangaPageImage(
+                                        page = leftPage,
+                                        source = source,
+                                        refererUrl = manga.publicUrl,
+                                        service = service,
+                                        appSettings = appSettings,
+                                        contentScale = fitMode.contentScale,
+                                        colorFilter = activeColorFilter,
+                                        alignment = Alignment.CenterEnd,
+                                        modifier = Modifier.weight(1f).fillMaxHeight()
+                                    )
+                                } else {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                                if (rightPage != null) {
+                                    MangaPageImage(
+                                        page = rightPage,
+                                        source = source,
+                                        refererUrl = manga.publicUrl,
+                                        service = service,
+                                        appSettings = appSettings,
+                                        contentScale = fitMode.contentScale,
+                                        colorFilter = activeColorFilter,
+                                        alignment = Alignment.CenterStart,
+                                        modifier = Modifier.weight(1f).fillMaxHeight()
+                                    )
+                                } else {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
                         }
                     }
                 }
-
             }
+
         }
         AnimatedVisibility(
             visible = showControls,

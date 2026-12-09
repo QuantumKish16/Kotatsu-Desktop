@@ -241,9 +241,9 @@ class MangaService {
     ): List<Manga> = withContext(Dispatchers.IO) {
         val parser = getParser(source)
         val filter = MangaListFilter(
-            query = query.ifBlank { null },
+            query = query.takeIf { it.isNotBlank() },
             tags = selectedTags,
-            contentRating = if (hideNsfw) setOf(ContentRating.SAFE, ContentRating.SUGGESTIVE) else emptySet()
+            contentRating = if (hideNsfw) setOf(ContentRating.SAFE) else emptySet()
         )
         val results = parser.getList(offset = 0, order = sortOrder, filter = filter)
 
@@ -253,7 +253,6 @@ class MangaService {
             results
         }
     }
-
     @OptIn(DirectParsersAccess::class)
     fun searchAcrossSources(
         sourcesToSearch: List<MangaParserSource>,
@@ -294,7 +293,6 @@ class MangaService {
         val filteredChapters = filterChaptersByLanguage(source, details.chapters)
         details.copy(chapters = filteredChapters)
     }
-
 
     @OptIn(DirectParsersAccess::class)
     suspend fun getChapterPages(

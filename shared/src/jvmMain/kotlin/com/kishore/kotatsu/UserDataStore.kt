@@ -218,6 +218,17 @@ data class AppSettings(
     val notifyAllTitles: Boolean = false,
     val runInBackgroundTray: Boolean = true,
     val launchOnStartupMinimized: Boolean = false,
+    // v0.4.3 Themes, Christmas Special & Reader Page Animations
+    val appThemeMode: String = "DARK",          // DARK, LIGHT, AMOLED, MIDNIGHT_BLUE, SAKURA, CHRISTMAS
+    val previousThemeMode: String = "DARK",     // Restored automatically after Christmas season ends
+    val christmasSnowEnabled: Boolean = true,
+    val christmasAutoOffered2026: Boolean = false,
+    val pageTransitionStyle: String = "SLIDE",  // NONE, SLIDE, FADE, CURL_DEPTH
+    val customPrimaryColor: Long = 0xFF82B1FF,
+    val customSecondaryColor: Long = 0xFF80CBC4,
+    val customBackgroundColor: Long = 0xFF10131A,
+    val customCardColor: Long = 0xFF1B202C,
+    val customSnowColor: Long = 0xFFFFFFFF,
 )
 
 
@@ -251,6 +262,7 @@ data class KotatsuBackupData(
     val perMangaReaderSettings: Map<Long, PerMangaReaderSettings> = emptyMap(),
     val trackedManga: Map<Long, List<TrackedMangaBinding>> = emptyMap(),
     val categories: List<FavoriteCategory> = emptyList(),
+    val updateFeed: List<UpdateFeedItem> = emptyList(),
 )
 
 @Serializable
@@ -260,6 +272,17 @@ data class FavoriteCategory(
     val order: Int = 0
 )
 
+@Serializable
+data class UpdateFeedItem(
+    val id: String,
+    val mangaId: Long,
+    val mangaTitle: String,
+    val coverUrl: String? = null,
+    val sourceName: String,
+    val newChaptersCount: Int,
+    val latestChapterTitle: String = "",
+    val foundAt: Long = System.currentTimeMillis()
+)
 
 
 class UserDataStore {
@@ -853,7 +876,45 @@ class UserDataStore {
         return watchedFavs + extraFromHistory
     }
 
+    fun getUpdateFeed(): List<UpdateFeedItem> =
+        currentData.updateFeed.sortedByDescending { it.foundAt }
 
+    fun recordUpdateFeedItem(
+        manga: SavedManga,
+        newChaptersCount: Int,
+        latestChapterTitle: String
+    ) {
+        if (newChaptersCount <= 0) return
+        val existing = currentData.updateFeed.find { it.mangaId == manga.id }
+        val updatedEntry = UpdateFeedItem(
+            id = "feed_${manga.id}_${System.currentTimeMillis()}",
+            mangaId = manga.id,
+            mangaTitle = manga.title,
+            coverUrl = manga.coverUrl,
+            sourceName = manga.sourceName,
+            newChaptersCount = (existing?.newChaptersCount ?: 0) + newChaptersCount,
+            latestChapterTitle = latestChapterTitle.ifBlank { existing?.latestChapterTitle.orEmpty() },
+            foundAt = System.currentTimeMillis()
+        )
+        val others = currentData.updateFeed.filterNot { it.mangaId == manga.id }
+        currentData = currentData.copy(updateFeed = listOf(updatedEntry) + others)
+        saveToDisk()
+    }
 
+    fun removeUpdateFeedItem(mangaId: Long) {
+        currentData = currentData.copy(
+            updateFeed = currentData.updateFeed.filterNot { it.mangaId == mangaId }
+        )
+        saveToDisk()
+    }
+
+    fun clearAllUpdateFeed() {
+        currentData = currentData.copy(
+            updateFeed = emptyList(),
+            favorites = currentData.favorites.map { it.copy(newChaptersCount = 0) },
+            cachedDetails = currentData.cachedDetails.mapValues { (_, d) -> d.copy(newChaptersCount = 0) }
+        )
+        saveToDisk()
+    }
 
 }
