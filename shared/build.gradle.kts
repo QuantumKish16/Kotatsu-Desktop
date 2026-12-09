@@ -25,7 +25,7 @@ kotlin {
             // Kotatsu-Redo Parsers Library (pulls the latest master snapshot from JitPack)
             api("com.github.Kotatsu-Redo:kotatsu-parsers-redo:master-SNAPSHOT")
             api("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
-            implementation("com.github.Kotatsu-Redo:kotatsu-parsers-redo:master-7346e4db8e-1")
+            implementation("com.github.Kotatsu-Redo:kotatsu-parsers-redo:master-7106b015db-1")
             // Required runtime libraries used by MangaLoaderContext & parsers on Desktop JVM
             implementation("com.squareup.okhttp3:okhttp:5.5.1")
             implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:5.5.1")
