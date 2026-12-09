@@ -63,11 +63,10 @@ jobs:
       - name: Update version, commit, tag and push
         if: steps.compare.outputs.changed == 'true'
         run: |
-          CUR=$(grep -m1 -oP 'packageVersion\s*=\s*"\K[0-9]+\.[0-9]+\.[0-9]+(-p[0-9]+)?' desktopApp/build.gradle.kts)
+          CUR=$(grep -m1 -oP 'packageVersion\s*=\s*"\K[0-9]+\.[0-9]+\.[0-9]+' desktopApp/build.gradle.kts)
           [ -n "$CUR" ] || { echo "Could not read packageVersion"; exit 1; }
-          BASE="${CUR%%-p*}"
-          if [[ "$CUR" == *-p* ]]; then N=$(( ${CUR##*-p} + 1 )); else N=1; fi
-          NEW_VER="${BASE}-p${N}"
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$CUR"
+          NEW_VER="${MAJOR}.${MINOR}.$((PATCH + 1))"
           TAG="v${NEW_VER}"
 
           # Update packageVersion in desktopApp/build.gradle.kts and CURRENT_VERSION in AppUpdateChecker.kt
