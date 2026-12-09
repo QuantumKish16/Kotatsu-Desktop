@@ -926,7 +926,10 @@ fun main() = application {
                                                 AppUpdateChecker.downloadAndInstallUpdate(update) { _, status ->
                                                     updateInstallStatus = status
                                                 }.onSuccess {
+                                                    isWindowVisible = false
+                                                    appSettings = appSettings.copy(runInBackgroundTray = false)
                                                     exitApplication()
+                                                    kotlin.system.exitProcess(0)
                                                 }.onFailure {
                                                     isInstallingUpdate = false
                                                     openUrlCrossPlatform(AppUpdateChecker.getBestDownloadUrl(update))
@@ -1123,9 +1126,13 @@ fun main() = application {
                                             AppUpdateChecker.downloadAndInstallUpdate(update) { _, status ->
                                                 updateInstallStatus = status
                                             }.onSuccess {
+                                                isWindowVisible = false
+                                                appSettings = appSettings.copy(runInBackgroundTray = false)
+                                                showAppUpdateDialog = false
                                                 exitApplication()
+                                                kotlin.system.exitProcess(0)
                                             }.onFailure {
-                                                isInstallingUpdate = false
+                                            isInstallingUpdate = false
                                                 openUrlCrossPlatform(AppUpdateChecker.getBestDownloadUrl(update))
                                                 showAppUpdateDialog = false
                                             }

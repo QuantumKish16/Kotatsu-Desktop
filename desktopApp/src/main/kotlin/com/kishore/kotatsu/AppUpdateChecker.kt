@@ -202,23 +202,13 @@ object AppUpdateChecker {
                     """
                     @echo off
                     timeout /t 2 /nobreak > nul
+                    taskkill /F /IM KotatsuDesktop.exe > nul 2>&1
+                    timeout /t 1 /nobreak > nul
                     msiexec /i "${targetFile.absolutePath}" /passive /norestart
                     if exist "$exePath" start "" "$exePath"
                     """.trimIndent()
                 )
                 ProcessBuilder("cmd.exe", "/c", "start", "/min", "", scriptFile.absolutePath).start()
-            } else if (os.contains("linux")) {
-                if (fileName.endsWith(".flatpak")) {
-                    ProcessBuilder(
-                        "sh", "-c",
-                        "sleep 2 && flatpak install --user -y '${targetFile.absolutePath}' && flatpak run io.github.quantumkish16.KotatsuDesktop"
-                    ).start()
-                } else if (fileName.endsWith(".deb")) {
-                    ProcessBuilder(
-                        "sh", "-c",
-                        "sleep 2 && pkexec apt-get install -y '${targetFile.absolutePath}' && kotatsu-desktop"
-                    ).start()
-                }
             }
             true
         }

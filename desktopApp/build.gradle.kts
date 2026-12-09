@@ -59,7 +59,6 @@ compose.desktop {
                 "jdk.unsupported",
                 "jdk.zipfs"
             )
-
             windows {
                 iconFile.set(project.file("src/main/resources/app_icon.ico"))
                 menuGroup = "Kotatsu Desktop"
