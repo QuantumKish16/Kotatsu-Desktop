@@ -585,8 +585,9 @@ fun Modifier.horizontalMouseWheelScroll(
 
 
 @OptIn(ExperimentalComposeUiApi::class)
-fun main() = application {
-    val splashAnimThread = remember { startNativeSplashAnimation() }
+fun main(args: Array<String>) = application {
+    val startMinimized = remember { args.any { it.equals("--minimized", ignoreCase = true) } }
+    val splashAnimThread = remember { if (startMinimized) null else startNativeSplashAnimation() }
     var userStore by remember { mutableStateOf<UserDataStore?>(null) }
     var preloadedService by remember { mutableStateOf<MangaService?>(null) }
     var appSettings by remember { mutableStateOf(AppSettings()) }
@@ -637,27 +638,43 @@ fun main() = application {
     val appIcon = rememberIcoPainter("app_icon.ico")
 
     // On Windows with undecorated = true, Maximized gives true borderless fullscreen without AWT exclusive-mode lockups!
-    val isBorderlessFullscreen = windowState.placement == WindowPlacement.Maximized ||
-            windowState.placement == WindowPlacement.Fullscreen
+    var isWindowMaximized by remember { mutableStateOf(false) }
+    var isTrueFullscreen by remember { mutableStateOf(false) }
+    var savedFloatingPos by remember { mutableStateOf(windowState.position) }
+    var savedFloatingSize by remember { mutableStateOf(windowState.size) }
+    val isBorderlessFullscreen = isWindowMaximized || isTrueFullscreen
 
+    val trayState = androidx.compose.ui.window.rememberTrayState()
+    LaunchedEffect(trayState, appSettings.runInBackgroundTray, startMinimized) {
+        DesktopNotifier.composeTrayState = if (appSettings.runInBackgroundTray || startMinimized) trayState else null
+    }
 
-    if (appSettings.runInBackgroundTray) {
+    if (appSettings.runInBackgroundTray || startMinimized) {
         val fallbackTrayIcon = androidx.compose.ui.graphics.vector.rememberVectorPainter(Icons.AutoMirrored.Rounded.MenuBook)
         Tray(
+            state = trayState,
             icon = appIcon ?: fallbackTrayIcon,
             tooltip = "Kotatsu Desktop (Background Updates Active)",
-            onAction = { isWindowVisible = true },
+            onAction = {
+                windowState.isMinimized = false
+                isWindowVisible = true
+            },
             menu = {
-                Item("Open Kotatsu Desktop", onClick = { isWindowVisible = true })
+                Item("Open Kotatsu Desktop", onClick = {
+                    windowState.isMinimized = false
+                    isWindowVisible = true
+                })
                 Separator()
-                Item("Quit Completely", onClick = ::exitApplication)
+                Item("Quit Completely", onClick = {
+                    exitApplication()
+                    kotlin.system.exitProcess(0)
+                })
             }
         )
     }
 
-
     Window(
-        visible = isWindowVisible,
+        visible = true,
         onCloseRequest = {
             if (appSettings.runInBackgroundTray) {
                 isWindowVisible = false
@@ -669,52 +686,83 @@ fun main() = application {
         undecorated = true,
         icon = appIcon,
         title = "Kotatsu Desktop",
-        onPreviewKeyEvent = { event ->
-            if (event.type == KeyEventType.KeyDown) {
-                when {
-                    event.key == Key.F11 -> {
-                        windowState.placement = if (isBorderlessFullscreen) {
-                            WindowPlacement.Floating
-                        } else {
-                            WindowPlacement.Maximized
-                        }
-                        true
-                    }
-                    event.key == Key.Escape && isBorderlessFullscreen -> {
-                        windowState.placement = WindowPlacement.Floating
-                        true
-                    }
-                    else -> false
-                }
-            } else {
-                false
-            }
-        }
     ) {
-        fun toggleMaximizeWindow() {
-            if (windowState.placement == WindowPlacement.Maximized ||
-                window.extendedState == java.awt.Frame.MAXIMIZED_BOTH
-            ) {
-                windowState.placement = WindowPlacement.Floating
-                window.extendedState = java.awt.Frame.NORMAL
-            } else {
-                windowState.placement = WindowPlacement.Maximized
-                window.extendedState = java.awt.Frame.MAXIMIZED_BOTH
-            }
-        }
         var availableAppUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
         var showAppUpdateDialog by remember { mutableStateOf(false) }
         var isInstallingUpdate by remember { mutableStateOf(false) }
         var updateInstallStatus by remember { mutableStateOf("") }
         val appUpdateScope = rememberCoroutineScope()
 
-        LaunchedEffect(windowState.placement) {
-            window.extendedState = if (windowState.placement == WindowPlacement.Maximized) {
-                java.awt.Frame.MAXIMIZED_BOTH
+        LaunchedEffect(isWindowVisible) {
+            if (!isWindowVisible) {
+                withFrameNanos { } // Ensure background update coroutines mount first
+                window.isVisible = false
             } else {
-                java.awt.Frame.NORMAL
+                window.isVisible = true
+                if (window.extendedState and java.awt.Frame.ICONIFIED != 0) {
+                    window.extendedState = java.awt.Frame.NORMAL
+                }
+                window.toFront()
+                window.requestFocus()
             }
         }
+
+        fun applyMaximizedBounds(fullscreen: Boolean) {
+            val ge = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment()
+            val screenConfig = window.graphicsConfiguration ?: ge.defaultScreenDevice.defaultConfiguration
+            val bounds = if (fullscreen) {
+                screenConfig.bounds
+            } else {
+                // Respects Windows taskbar cleanly without AWT undecorated bugs
+                val insets = java.awt.Toolkit.getDefaultToolkit().getScreenInsets(screenConfig)
+                val b = screenConfig.bounds
+                java.awt.Rectangle(
+                    b.x + insets.left,
+                    b.y + insets.top,
+                    b.width - insets.left - insets.right,
+                    b.height - insets.top - insets.bottom
+                )
+                ge.maximumWindowBounds
+            }
+            windowState.position = androidx.compose.ui.window.WindowPosition(bounds.x.dp, bounds.y.dp)
+            windowState.size = androidx.compose.ui.unit.DpSize(bounds.width.dp, bounds.height.dp)
+            window.setBounds(bounds.x, bounds.y, bounds.width, bounds.height)
+        }
+
+        fun toggleMaximizeWindow() {
+            if (isWindowMaximized || isTrueFullscreen) {
+                isWindowMaximized = false
+                isTrueFullscreen = false
+                windowState.position = savedFloatingPos
+                windowState.size = savedFloatingSize
+            } else {
+                savedFloatingPos = windowState.position
+                savedFloatingSize = windowState.size
+                isWindowMaximized = true
+                applyMaximizedBounds(fullscreen = false)
+            }
+        }
+
+        fun toggleTrueFullscreen() {
+            if (isTrueFullscreen) {
+                isTrueFullscreen = false
+                if (isWindowMaximized) {
+                    applyMaximizedBounds(fullscreen = false)
+                } else {
+                    windowState.position = savedFloatingPos
+                    windowState.size = savedFloatingSize
+                }
+            } else {
+                if (!isWindowMaximized) {
+                    savedFloatingPos = windowState.position
+                    savedFloatingSize = windowState.size
+                }
+                isTrueFullscreen = true
+                applyMaximizedBounds(fullscreen = true)
+            }
+        }
+
+
 
 
         LaunchedEffect(Unit) {
@@ -730,32 +778,6 @@ fun main() = application {
             }
         }
 
-
-
-        DisposableEffect(isBorderlessFullscreen) {
-            val dispatcher = java.awt.KeyEventDispatcher { e ->
-                if (e.id == java.awt.event.KeyEvent.KEY_PRESSED) {
-                    when (e.keyCode) {
-                        java.awt.event.KeyEvent.VK_F11 -> {
-                            toggleMaximizeWindow()
-                            true
-                        }
-                        java.awt.event.KeyEvent.VK_ESCAPE -> {
-                            if (isBorderlessFullscreen) {
-                                windowState.placement = WindowPlacement.Floating
-                                true
-                            } else false
-                        }
-                        else -> false
-                    }
-                } else false
-            }
-            val manager = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager()
-            manager.addKeyEventDispatcher(dispatcher)
-            onDispose { manager.removeKeyEventDispatcher(dispatcher) }
-        }
-
-
         val rootFocusRequester = remember { FocusRequester() }
         LaunchedEffect(isBorderlessFullscreen) {
             runCatching { rootFocusRequester.requestFocus() }
@@ -768,14 +790,31 @@ fun main() = application {
         MaterialTheme(
             colorScheme = resolveColorScheme(activeThemeMode, appSettings)
         ) {
-        Surface(
+            Surface(
                 modifier = Modifier
                     .fillMaxSize()
                     .focusRequester(rootFocusRequester)
-                    .focusable(),
+                    .focusable()
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown) {
+                            when {
+                                event.key == Key.F11 -> {
+                                    toggleTrueFullscreen()
+                                    true
+                                }
+                                event.key == Key.Escape && isTrueFullscreen -> {
+                                    toggleTrueFullscreen()
+                                    true
+                                }
+                                else -> false
+                            }
+                        } else {
+                            false
+                        }
+                    },
                 color = MaterialTheme.colorScheme.background
             ) {
-                LaunchedEffect(Unit) {
+            LaunchedEffect(Unit) {
                     withFrameNanos { } // Wait until Compose renders frame 1
                     splashAnimThread?.interrupt()
                     runCatching { java.awt.SplashScreen.getSplashScreen()?.close() }
@@ -784,40 +823,32 @@ fun main() = application {
                 Box(modifier = Modifier.fillMaxSize()) {
                     Column(modifier = Modifier.fillMaxSize()) {
                         //Dark Title Bar
-                        if (windowState.placement != WindowPlacement.Fullscreen) {
+                        if (!isTrueFullscreen) {
                             var lastTitleClickMillis by remember { mutableStateOf(0L) }
-                            WindowDraggableArea(
-                                modifier = Modifier.onPointerEvent(
-                                    eventType = PointerEventType.Press,
-                                    pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial
-                                ) { event ->
-                                    if (event.buttons.isPrimaryPressed) {
-                                        val now = System.currentTimeMillis()
-                                        if (now - lastTitleClickMillis in 40L..350L) {
-                                            lastTitleClickMillis = 0L
-                                            windowState.placement =
-                                                if (windowState.placement == WindowPlacement.Maximized) {
-                                                    WindowPlacement.Floating
-                                                } else {
-                                                    WindowPlacement.Maximized
-                                                }
-                                        } else {
-                                            lastTitleClickMillis = now
-                                        }
-                                    }
-                                }
-                            ) {
+                            val titleBarContent: @Composable () -> Unit = {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(34.dp)
                                         .background(MaterialTheme.colorScheme.surfaceContainer)
-                                        .padding(horizontal = 12.dp),
+                                        .padding(horizontal = 12.dp)
+                                        .onPointerEvent(
+                                            eventType = PointerEventType.Press,
+                                            pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial
+                                        ) { event ->
+                                            if (event.buttons.isPrimaryPressed) {
+                                                val now = System.currentTimeMillis()
+                                                if (now - lastTitleClickMillis in 40L..350L) {
+                                                    lastTitleClickMillis = 0L
+                                                    toggleMaximizeWindow()
+                                                } else {
+                                                    lastTitleClickMillis = now
+                                                }
+                                            }
+                                        },
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    // ... keep your logo, title text, and minimize/maximize/close IconButtons unchanged ...
-
                                     Box(
                                         modifier = Modifier.size(width = 24.dp, height = 24.dp),
                                         contentAlignment = Alignment.BottomStart
@@ -858,22 +889,16 @@ fun main() = application {
                                         Icon(Icons.Rounded.Remove, contentDescription = "Minimize", modifier = Modifier.size(16.dp))
                                     }
                                     IconButton(
-                                        onClick = {
-                                            windowState.placement = if (windowState.placement == WindowPlacement.Maximized) {
-                                                WindowPlacement.Floating
-                                            } else {
-                                                WindowPlacement.Maximized
-                                            }
-                                        },
+                                        onClick = { toggleMaximizeWindow() },
                                         modifier = Modifier.size(28.dp)
                                     ) {
                                         Icon(
-                                            imageVector = if (windowState.placement == WindowPlacement.Maximized) {
+                                            imageVector = if (isWindowMaximized) {
                                                 Icons.Rounded.FilterNone
                                             } else {
                                                 Icons.Rounded.CropSquare
                                             },
-                                            contentDescription = if (windowState.placement == WindowPlacement.Maximized) "Restore" else "Maximize",
+                                            contentDescription = if (isWindowMaximized) "Restore" else "Maximize",
                                             modifier = Modifier.size(15.dp)
                                         )
                                     }
@@ -885,6 +910,13 @@ fun main() = application {
                                     ) {
                                         Icon(Icons.Rounded.Close, contentDescription = "Close", modifier = Modifier.size(16.dp))
                                     }
+                                }
+                            }
+                            if (isWindowMaximized) {
+                                titleBarContent()
+                            } else {
+                                WindowDraggableArea {
+                                    titleBarContent()
                                 }
                             }
                         }
@@ -969,7 +1001,7 @@ fun main() = application {
                                     preloadedService = readyService!!,
                                     appSettings = appSettings,
                                     isFullscreen = isBorderlessFullscreen,
-                                    onToggleFullscreen = {toggleMaximizeWindow()},
+                                    onToggleFullscreen = { toggleTrueFullscreen() },
                                     onReadingStateChanged = { isReadingChapter = it },
                                     onSettingsChanged = { updated ->
                                         readyStore.updateSettings(updated)
@@ -982,7 +1014,7 @@ fun main() = application {
 
                     }
                     // Edge & Corner Resize Handles when floating (not maximized/fullscreen)
-                    if (windowState.placement == WindowPlacement.Floating) {
+                    if (!isWindowMaximized && !isTrueFullscreen) {
                         val edgeSize = 7.dp
                         val minW = 720.dp
                         val minH = 520.dp
