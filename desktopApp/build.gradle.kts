@@ -47,7 +47,7 @@ compose.desktop {
                 TargetFormat.Rpm
             )
             packageName = "KotatsuDesktop"
-            packageVersion = "0.4.3.1"
+            packageVersion = "0.4.4"
 
             modules(
                 "java.base",
