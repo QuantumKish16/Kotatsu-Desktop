@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 jobs:
   update-parsers:
@@ -58,12 +59,18 @@ jobs:
           NEW="${{ steps.upstream.outputs.new }}"
           sed -i "s/master-${OLD}-/master-${NEW}-/g" shared/build.gradle.kts
 
-      - name: Commit parser bump without releasing
+      - name: Create or update Pull Request
         if: steps.compare.outputs.changed == 'true'
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@https://github.com"
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ github.token }}
+          commit-message: "chore(parsers): bump kotatsu-parsers-redo to ${{ steps.upstream.outputs.new }}"
+          title: "chore(parsers): bump kotatsu-parsers-redo to ${{ steps.upstream.outputs.new }}"
+          body: |
+            ### Upstream Parser Update
+            Updates `kotatsu-parsers-redo` in `shared/build.gradle.kts` from `${{ steps.compare.outputs.old }}` to `${{ steps.upstream.outputs.new }}`.
 
-          git add shared/build.gradle.kts
-          git commit -m "chore(parsers): bump kotatsu-parsers-redo to ${{ steps.upstream.outputs.new }}"
-          git push origin "HEAD:refs/heads/${{ github.ref_name }}"
+            * **Upstream Commit:** https://github.com{{ steps.upstream.outputs.new }}
+            * **Note:** Merging this PR updates parsers on `master` without automatically publishing a new release.
+          branch: chore/update-parsers
+          delete-branch: true
