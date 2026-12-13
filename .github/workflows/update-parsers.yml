@@ -15,9 +15,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          # Tags pushed with the default GITHUB_TOKEN do NOT trigger release.yml.
-          # Add a PAT as the RELEASE_PAT secret so the tag push fires it.
-          token: ${{ secrets.RELEASE_PAT || github.token }}
+          token: ${{ github.token }}
           fetch-depth: 0
 
       - name: Fetch latest upstream commit
@@ -60,26 +58,12 @@ jobs:
           NEW="${{ steps.upstream.outputs.new }}"
           sed -i "s/master-${OLD}-/master-${NEW}-/g" shared/build.gradle.kts
 
-      - name: Update version, commit, tag and push
+      - name: Commit parser bump without releasing
         if: steps.compare.outputs.changed == 'true'
         run: |
-          CUR=$(grep -m1 -oP 'packageVersion\s*=\s*"\K[0-9]+\.[0-9]+\.[0-9]+' desktopApp/build.gradle.kts)
-          [ -n "$CUR" ] || { echo "Could not read packageVersion"; exit 1; }
-          IFS='.' read -r MAJOR MINOR PATCH <<< "$CUR"
-          NEW_VER="${MAJOR}.${MINOR}.$((PATCH + 1))"
-          TAG="v${NEW_VER}"
-
-          # Update packageVersion in desktopApp/build.gradle.kts and CURRENT_VERSION in AppUpdateChecker.kt
-          sed -i "s/packageVersion = \"$CUR\"/packageVersion = \"$NEW_VER\"/g" desktopApp/build.gradle.kts
-          UPDATER_FILE=$(find shared desktopApp -name "AppUpdateChecker.kt" | head -n1)
-          [ -n "$UPDATER_FILE" ] && sed -i "s/CURRENT_VERSION = \"$CUR\"/CURRENT_VERSION = \"$NEW_VER\"/g" "$UPDATER_FILE"
-
           git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.email "41898282+github-actions[bot]@https://github.com"
 
-          git add shared/build.gradle.kts gradle/libs.versions.toml desktopApp/build.gradle.kts "$UPDATER_FILE" 2>/dev/null || true
-          git commit -m "chore: bump parsers to ${{ steps.upstream.outputs.new }} ($TAG)"
-
-          git tag "$TAG"
+          git add shared/build.gradle.kts
+          git commit -m "chore(parsers): bump kotatsu-parsers-redo to ${{ steps.upstream.outputs.new }}"
           git push origin "HEAD:refs/heads/${{ github.ref_name }}"
-          git push origin "$TAG"
