@@ -3,61 +3,105 @@ package com.kishore.kotatsu
 import java.io.File
 
 object StartupManager {
-    private fun resolveAppExecutable(): String? {
-        // 1. jpackage sets this to the real KotatsuDesktop.exe / binary path
-        System.getProperty("jpackage.app-path")?.takeIf { File(it).exists() }?.let { return it }
+    private fun resolveLaunchCommand(): String? {
+        // 1. jpackage sets this to the real installed .exe / binary path
+        System.getProperty("jpackage.app-path")?.takeIf { File(it).exists() }?.let {
+            return "\"$it\" --minimized"
+        }
 
         val os = System.getProperty("os.name").lowercase()
         if (os.contains("win")) {
             val programFiles = System.getenv("ProgramFiles") ?: "C:\\Program Files"
             val localAppData = System.getenv("LOCALAPPDATA") ?: "${System.getProperty("user.home")}\\AppData\\Local"
-            listOf(
+            val candidates = listOf(
+                "$programFiles\\Kotatsu Desktop\\Kotatsu Desktop.exe",
                 "$programFiles\\KotatsuDesktop\\KotatsuDesktop.exe",
-                "$localAppData\\KotatsuDesktop\\KotatsuDesktop.exe"
-            ).firstOrNull { File(it).exists() }?.let { return it }
+                "$localAppData\\Kotatsu Desktop\\Kotatsu Desktop.exe",
+                "$localAppData\\KotatsuDesktop\\KotatsuDesktop.exe",
+                "$localAppData\\Programs\\Kotatsu Desktop\\Kotatsu Desktop.exe",
+                "$localAppData\\Programs\\KotatsuDesktop\\KotatsuDesktop.exe"
+            )
+            candidates.firstOrNull { File(it).exists() }?.let {
+                return "\"$it\" --minimized"
+            }
+
+            // 2. Fallback if running from a packaged uber-JAR
+            val codeSource = runCatching {
+                File(StartupManager::class.java.protectionDomain.codeSource.location.toURI())
+            }.getOrNull()
+            if (codeSource != null && codeSource.isFile && codeSource.name.endsWith(".jar", ignoreCase = true)) {
+                val javaw = File(System.getProperty("java.home"), "bin\\javaw.exe")
+                if (javaw.exists()) {
+                    return "\"${javaw.absolutePath}\" -jar \"${codeSource.absolutePath}\" --minimized"
+                }
+            }
         } else if (os.contains("linux")) {
-            listOf("/opt/kotatsudesktop/bin/KotatsuDesktop", "/usr/bin/kotatsudesktop")
-                .firstOrNull { File(it).exists() }?.let { return it }
+            listOf(
+                "/opt/kotatsudesktop/bin/KotatsuDesktop",
+                "/opt/kotatsu-desktop/bin/KotatsuDesktop",
+                "/usr/bin/kotatsudesktop"
+            ).firstOrNull { File(it).exists() }?.let {
+                return "\"$it\" --minimized"
+            }
         }
 
         val cmd = ProcessHandle.current().info().command().orElse(null)
         return cmd?.takeIf { !it.endsWith("java.exe", ignoreCase = true) && !it.endsWith("/java") }
+            ?.let { "\"$it\" --minimized" }
     }
 
-    fun setAutoStartEnabled(enabled: Boolean) {
+    fun setAutoStartEnabled(enabled: Boolean): Result<String> = runCatching {
         val os = System.getProperty("os.name").lowercase()
-
         when {
             os.contains("win") -> {
-                val regKey = """HKCU\Software\Microsoft\Windows\CurrentVersion\Run"""
+                val appData = System.getenv("APPDATA")
+                    ?: "${System.getProperty("user.home")}\\AppData\\Roaming"
+                val startupDir = File(appData, "Microsoft\\Windows\\Start Menu\\Programs\\Startup").apply { mkdirs() }
+                val vbsFile = File(startupDir, "KotatsuDesktop.vbs")
+
+                // Clean up any old registry entry if present
+                runCatching {
+                    ProcessBuilder("reg", "delete", """HKCU\Software\Microsoft\Windows\CurrentVersion\Run""", "/v", "KotatsuDesktop", "/f")
+                        .start().waitFor()
+                }
+
                 if (enabled) {
-                    val appPath = resolveAppExecutable() ?: return
-                    val cmd = "\"$appPath\" --minimized"
-                    ProcessBuilder("reg", "add", regKey, "/v", "KotatsuDesktop", "/t", "REG_SZ", "/d", cmd, "/f")
-                        .start().waitFor()
+                    val cmd = resolveLaunchCommand()
+                        ?: error("Could not locate installed Kotatsu Desktop .exe or .jar")
+                    val vbsEscaped = cmd.replace("\"", "\"\"")
+                    vbsFile.writeText(
+                        """
+                        Set WshShell = CreateObject("WScript.Shell")
+                        WshShell.Run "$vbsEscaped", 0, False
+                        """.trimIndent()
+                    )
+                    "Auto-start enabled in Windows Startup folder!"
                 } else {
-                    ProcessBuilder("reg", "delete", regKey, "/v", "KotatsuDesktop", "/f")
-                        .start().waitFor()
+                    if (vbsFile.exists()) vbsFile.delete()
+                    "Auto-start disabled"
                 }
             }
             os.contains("linux") -> {
                 val autostartDir = File(System.getProperty("user.home"), ".config/autostart").apply { mkdirs() }
                 val desktopFile = File(autostartDir, "kotatsu-desktop.desktop")
                 if (enabled) {
-                    val appPath = resolveAppExecutable() ?: return
+                    val cmd = resolveLaunchCommand() ?: error("Could not locate Kotatsu Desktop executable")
                     desktopFile.writeText(
                         """
                         [Desktop Entry]
                         Type=Application
                         Name=Kotatsu Desktop
-                        Exec="$appPath" --minimized
+                        Exec=$cmd
                         X-GNOME-Autostart-enabled=true
                         """.trimIndent()
                     )
+                    "Autostart entry created"
                 } else {
                     desktopFile.delete()
+                    "Autostart entry removed"
                 }
             }
+            else -> "Unsupported OS for auto-start"
         }
     }
 }

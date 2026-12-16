@@ -104,14 +104,19 @@ class MangaService {
                 val cookieVal = if (cf.contains("=")) cf else "cf_clearance=$cf"
                 builder.header("Cookie", cookieVal)
             }
-        } else if (original.header("User-Agent") == null) {
-            builder.header(
-                "User-Agent",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-            )
+        } else {
+            if (original.header("User-Agent") == null) {
+                builder.header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                )
+            }
+            if (original.header("Referer") == null) {
+                builder.header("Referer", "${original.url.scheme}://${original.url.host}/")
+            }
         }
-        chain.proceed(builder.build())
-    }
+            chain.proceed(builder.build())
+        }
         .build()
 
 

@@ -229,7 +229,20 @@ data class AppSettings(
     val customBackgroundColor: Long = 0xFF10131A,
     val customCardColor: Long = 0xFF1B202C,
     val customSnowColor: Long = 0xFFFFFFFF,
+    // Kotatsu-Redo / kotatsu-syncserver Synchronization
+    val kotatsuSyncEnabled: Boolean = false,
+    val kotatsuSyncServerUrl: String = "https://kotatsuredo.app",
+    val kotatsuSyncEmail: String = "",
+    val kotatsuSyncToken: String = "",
+    val kotatsuSyncIntervalHours: Int = 6,
+    val lastKotatsuSyncMillis: Long = 0L,
+    val deletedFavoriteIds: Map<Long, Long> = emptyMap(),
+    val deletedHistoryIds: Map<Long, Long> = emptyMap(),
+    val deletedCategoryIds: Map<Long, Long> = emptyMap(),
+
 )
+
+
 
 
 
@@ -472,23 +485,59 @@ class UserDataStore {
             lastCheckedAt = System.currentTimeMillis()
         )
 
+        val freshCover = manga.coverUrl?.takeIf { it.isNotBlank() }
+        val freshLargeCover = manga.largeCoverUrl?.takeIf { it.isNotBlank() }
+
+        val updatedFavorites = if (freshCover != null || freshLargeCover != null) {
+            currentData.favorites.map { fav ->
+                if (fav.id == manga.id) {
+                    fav.copy(
+                        coverUrl = freshCover ?: fav.coverUrl,
+                        largeCoverUrl = freshLargeCover ?: fav.largeCoverUrl
+                    )
+                } else fav
+            }
+        } else currentData.favorites
+
+        val updatedHistory = if (freshCover != null || freshLargeCover != null) {
+            currentData.history.map { entry ->
+                if (entry.manga.id == manga.id) {
+                    entry.copy(
+                        manga = entry.manga.copy(
+                            coverUrl = freshCover ?: entry.manga.coverUrl,
+                            largeCoverUrl = freshLargeCover ?: entry.manga.largeCoverUrl
+                        )
+                    )
+                } else entry
+            }
+        } else currentData.history
+
         currentData = currentData.copy(
+            favorites = updatedFavorites,
+            history = updatedHistory,
             cachedDetails = currentData.cachedDetails + (manga.id to newRecord)
         )
         saveToDisk()
         return newlyFoundCount
+
     }
 
     fun removeFavorite(mangaId: Long) {
         currentData = currentData.copy(
-            favorites = currentData.favorites.filterNot { it.id == mangaId }
+            favorites = currentData.favorites.filterNot { it.id == mangaId },
+            settings = currentData.settings.copy(
+                deletedFavoriteIds = currentData.settings.deletedFavoriteIds + (mangaId to System.currentTimeMillis())
+            )
         )
         saveToDisk()
     }
 
     fun removeFromHistory(mangaId: Long) {
         currentData = currentData.copy(
-            history = currentData.history.filterNot { it.manga.id == mangaId }
+            history = currentData.history.filterNot { it.manga.id == mangaId },
+            settings = currentData.settings.copy(
+                deletedHistoryIds = currentData.settings.deletedHistoryIds + (mangaId to System.currentTimeMillis())
+            )
         )
         saveToDisk()
     }
@@ -506,7 +555,9 @@ class UserDataStore {
     }
 
     private fun parseAndroidMangaObject(obj: JsonObject): SavedManga? {
-        val id = obj["id"]?.jsonPrimitive?.longOrNull ?: return null
+        val id = obj["manga_id"]?.jsonPrimitive?.longOrNull
+            ?: obj["id"]?.jsonPrimitive?.longOrNull
+            ?: return null
         val title = obj["title"]?.jsonPrimitive?.contentOrNull ?: return null
         val url = obj["url"]?.jsonPrimitive?.contentOrNull ?: return null
         val publicUrl = obj["public_url"]?.jsonPrimitive?.contentOrNull
@@ -514,17 +565,27 @@ class UserDataStore {
             ?: url
         val coverUrl = obj["cover_url"]?.jsonPrimitive?.contentOrNull
             ?: obj["coverUrl"]?.jsonPrimitive?.contentOrNull
-        val sourceName = obj["source"]?.jsonPrimitive?.contentOrNull ?: return null
+        val largeCoverUrl = obj["large_cover_url"]?.jsonPrimitive?.contentOrNull
+            ?: obj["largeCoverUrl"]?.jsonPrimitive?.contentOrNull
+        val rating = obj["rating"]?.jsonPrimitive?.contentOrNull?.toFloatOrNull() ?: -1f
+        val stateName = obj["state"]?.jsonPrimitive?.contentOrNull
+        val rawSource = obj["source"]?.jsonPrimitive?.contentOrNull ?: return null
+        val sourceName = rawSource.substringAfter("plugin.jar:")
         val author = obj["author"]?.jsonPrimitive?.contentOrNull
+        val altTitle = obj["alt_title"]?.jsonPrimitive?.contentOrNull
         val isNsfw = obj["nsfw"]?.jsonPrimitive?.booleanOrNull
-            ?: (obj["content_rating"]?.jsonPrimitive?.contentOrNull == "ADULT")
+            ?: (obj["content_rating"]?.jsonPrimitive?.contentOrNull in setOf("ADULT", "SUGGESTIVE"))
 
         return SavedManga(
             id = id,
             title = title,
+            altTitles = listOfNotNull(altTitle).filter { it.isNotBlank() }.toSet(),
             url = url,
             publicUrl = publicUrl,
+            rating = rating,
             coverUrl = coverUrl,
+            largeCoverUrl = largeCoverUrl,
+            stateName = stateName,
             sourceName = sourceName,
             authors = listOfNotNull(author).filter { it.isNotBlank() }.toSet(),
             isNsfw = isNsfw
@@ -917,4 +978,305 @@ class UserDataStore {
         saveToDisk()
     }
 
+    private fun SavedManga.toSyncMangaJson(): JsonObject =
+        kotlinx.serialization.json.buildJsonObject {
+            put("manga_id", kotlinx.serialization.json.JsonPrimitive(id))
+            put("title", kotlinx.serialization.json.JsonPrimitive(title))
+            put("alt_title", kotlinx.serialization.json.JsonPrimitive(altTitles.firstOrNull().orEmpty()))
+            put("url", kotlinx.serialization.json.JsonPrimitive(url))
+            put("public_url", kotlinx.serialization.json.JsonPrimitive(publicUrl))
+            put("rating", kotlinx.serialization.json.JsonPrimitive(rating))
+            put("content_rating", kotlinx.serialization.json.JsonPrimitive(if (isNsfw) "ADULT" else "SAFE"))
+            put("cover_url", kotlinx.serialization.json.JsonPrimitive(coverUrl.orEmpty()))
+            put("large_cover_url", kotlinx.serialization.json.JsonPrimitive(largeCoverUrl.orEmpty()))
+            put("tags", kotlinx.serialization.json.buildJsonArray { })
+            put(
+                "state",
+                stateName?.takeIf { it.isNotBlank() }?.let { kotlinx.serialization.json.JsonPrimitive(it) }
+                    ?: kotlinx.serialization.json.JsonNull
+            )
+            put("author", kotlinx.serialization.json.JsonPrimitive(authors.firstOrNull().orEmpty()))
+            put("source", kotlinx.serialization.json.JsonPrimitive(sourceName.substringAfter("plugin.jar:")))
+            put("nsfw", kotlinx.serialization.json.JsonPrimitive(isNsfw))
+        }
+    fun mergeAndBuildKotatsuSyncFavouritesPayload(remoteRoot: JsonObject): JsonObject {
+        val remoteCategories = remoteRoot["categories"]?.jsonArray.orEmpty()
+        val remoteFavourites = remoteRoot["favourites"]?.jsonArray.orEmpty()
+
+        val maxAllowedTs = minOf(System.currentTimeMillis(), 1777207068871L)
+        fun clampTs(ts: Long): Long = if (ts <= 0L) 0L else minOf(ts, maxAllowedTs)
+
+        val remoteMangaJsonById = LinkedHashMap<Long, JsonObject>()
+        val remoteCategoryJsonById = LinkedHashMap<Long, JsonObject>()
+
+        // 1. Merge Categories with unique numeric IDs
+        val categoriesById = LinkedHashMap<String, FavoriteCategory>()
+        val deletedCatIds = currentData.settings.deletedCategoryIds.toMutableMap()
+
+        for (el in remoteCategories) {
+            val obj = el.jsonObject
+            val numId = obj["category_id"]?.jsonPrimitive?.longOrNull ?: continue
+            remoteCategoryJsonById[numId] = obj
+            val title = obj["title"]?.jsonPrimitive?.contentOrNull ?: continue
+            val deletedAt = obj["deleted_at"]?.jsonPrimitive?.longOrNull ?: 0L
+            val desktopId = "sync_$numId"
+
+            if (deletedAt > 0L) {
+                categoriesById.remove(desktopId)
+                deletedCatIds[numId] = deletedAt
+            } else if (numId !in deletedCatIds) {
+                val order = obj["sort_key"]?.jsonPrimitive?.intOrNull ?: categoriesById.size
+                categoriesById[desktopId] = FavoriteCategory(
+                    id = desktopId,
+                    name = title,
+                    order = order
+                )
+            }
+        }
+
+        // Keep only non-default custom desktop categories if remote categories exist
+        currentData.categories.forEach { localCat ->
+            if (localCat.id.startsWith("sync_")) {
+                if (localCat.id in categoriesById) categoriesById[localCat.id] = localCat
+            } else if (remoteCategories.isEmpty() || localCat.name.lowercase() !in setOf("reading", "default")) {
+                categoriesById[localCat.id] = localCat
+            }
+        }
+
+        if (categoriesById.isEmpty()) {
+            categoriesById["sync_1"] = FavoriteCategory(id = "sync_1", name = "Default", order = 0)
+        }
+
+
+        val usedNumIds = categoriesById.keys.mapNotNull { it.removePrefix("sync_").toLongOrNull() }.toMutableSet()
+        var nextFreeCatId = (usedNumIds.maxOrNull() ?: 0L) + 1L
+        val desktopToNumericCatId = LinkedHashMap<String, Long>()
+        categoriesById.values.forEach { cat ->
+            val parsed = cat.id.removePrefix("sync_").toLongOrNull()
+            if (parsed != null) {
+                desktopToNumericCatId[cat.id] = parsed
+            } else {
+                val assigned = nextFreeCatId++
+                usedNumIds.add(assigned)
+                desktopToNumericCatId[cat.id] = assigned
+            }
+        }
+
+        // 2. Merge Favorites
+        val favsByMangaId = LinkedHashMap<Long, SavedManga>()
+        currentData.favorites.forEach { favsByMangaId[it.id] = it }
+        val deletedFavs = currentData.settings.deletedFavoriteIds.toMutableMap()
+
+        for (el in remoteFavourites) {
+            val obj = el.jsonObject
+            val mangaObj = obj["manga"]?.jsonObject ?: continue
+            val parsedManga = parseAndroidMangaObject(mangaObj) ?: continue
+            remoteMangaJsonById[parsedManga.id] = mangaObj
+
+            val catNumId = obj["category_id"]?.jsonPrimitive?.longOrNull ?: 1L
+            val createdAt = obj["created_at"]?.jsonPrimitive?.longOrNull ?: System.currentTimeMillis()
+            val deletedAt = obj["deleted_at"]?.jsonPrimitive?.longOrNull ?: 0L
+            val desktopCatId = "sync_$catNumId"
+
+            if (deletedAt > 0L) {
+                val localFav = favsByMangaId[parsedManga.id]
+                if (localFav != null && deletedAt >= localFav.addedAt) {
+                    favsByMangaId.remove(parsedManga.id)
+                    deletedFavs[parsedManga.id] = deletedAt
+                }
+            } else {
+                val localDeletedAt = deletedFavs[parsedManga.id] ?: 0L
+                if (createdAt > localDeletedAt) {
+                    deletedFavs.remove(parsedManga.id)
+                    val existing = favsByMangaId[parsedManga.id]
+                    favsByMangaId[parsedManga.id] = (existing ?: parsedManga.copy(addedAt = createdAt)).copy(
+                        categoryIds = (existing?.categoryIds.orEmpty()) + desktopCatId
+                    )
+                }
+            }
+        }
+
+        currentData = currentData.copy(
+            categories = categoriesById.values.toList(),
+            favorites = favsByMangaId.values.toList(),
+            settings = currentData.settings.copy(
+                deletedFavoriteIds = deletedFavs,
+                deletedCategoryIds = deletedCatIds
+            )
+        )
+        saveToDisk()
+
+        // 3. Build payload matching sync.kotatsuredo.app FavouritesPackage 1-to-1
+        val defaultCatNumId = desktopToNumericCatId.values.firstOrNull() ?: 1L
+
+        val outCategories = kotlinx.serialization.json.buildJsonArray {
+            categoriesById.values.forEach { cat ->
+                val numId = desktopToNumericCatId[cat.id] ?: defaultCatNumId
+                val existingRemote = remoteCategoryJsonById[numId]
+                if (existingRemote != null) {
+                    add(existingRemote)
+                } else {
+                    add(kotlinx.serialization.json.buildJsonObject {
+                        put("category_id", kotlinx.serialization.json.JsonPrimitive(numId))
+                        put("created_at", kotlinx.serialization.json.JsonPrimitive(maxAllowedTs))
+                        put("sort_key", kotlinx.serialization.json.JsonPrimitive(cat.order))
+                        put("track", kotlinx.serialization.json.JsonPrimitive(true))
+                        put("title", kotlinx.serialization.json.JsonPrimitive(cat.name))
+                        put("order", kotlinx.serialization.json.JsonPrimitive("NEWEST"))
+                        put("deleted_at", kotlinx.serialization.json.JsonPrimitive(0L))
+                        put("show_in_lib", kotlinx.serialization.json.JsonPrimitive(true))
+                    })
+                }
+            }
+        }
+
+        val remoteCatIdsByMangaId = LinkedHashMap<Long, MutableSet<Long>>()
+        for (el in remoteFavourites) {
+            val obj = el.jsonObject
+            val mid = obj["manga_id"]?.jsonPrimitive?.longOrNull ?: continue
+            val cid = obj["category_id"]?.jsonPrimitive?.longOrNull ?: continue
+            remoteCatIdsByMangaId.getOrPut(mid) { LinkedHashSet() }.add(cid)
+        }
+
+        val addedPairs = HashSet<Pair<Long, Long>>()
+        val outFavourites = kotlinx.serialization.json.buildJsonArray {
+            favsByMangaId.values.forEach { fav ->
+                val targetCatIds = remoteCatIdsByMangaId[fav.id]?.toList()?.ifEmpty { null }
+                    ?: fav.categoryIds
+                        .mapNotNull { desktopToNumericCatId[it] ?: it.removePrefix("sync_").toLongOrNull() }
+                        .distinct()
+                        .ifEmpty { listOf(defaultCatNumId) }
+
+                targetCatIds.forEach { catNum ->
+                    if (!addedPairs.add(fav.id to catNum)) return@forEach
+                    add(kotlinx.serialization.json.buildJsonObject {
+                        put("manga_id", kotlinx.serialization.json.JsonPrimitive(fav.id))
+                        val rawMangaJson = remoteMangaJsonById[fav.id] ?: fav.toSyncMangaJson()
+                        put("manga", sanitizeSyncMangaJson(rawMangaJson))
+                        put("category_id", kotlinx.serialization.json.JsonPrimitive(catNum))
+                        put("sort_key", kotlinx.serialization.json.JsonPrimitive(0))
+                        put("pinned", kotlinx.serialization.json.JsonPrimitive(false))
+                        put("created_at", kotlinx.serialization.json.JsonPrimitive(clampTs(fav.addedAt)))
+                        put("deleted_at", kotlinx.serialization.json.JsonPrimitive(0L))
+                    })
+                }
+            }
+            deletedFavs.forEach { (deletedId, delTime) ->
+                if (!addedPairs.add(deletedId to defaultCatNumId)) return@forEach
+                val stub = SavedManga(id = deletedId, title = "", url = "", publicUrl = "", sourceName = "MANGADEX")
+                add(kotlinx.serialization.json.buildJsonObject {
+                    put("manga_id", kotlinx.serialization.json.JsonPrimitive(deletedId))
+                    put("manga", remoteMangaJsonById[deletedId] ?: stub.toSyncMangaJson())
+                    put("category_id", kotlinx.serialization.json.JsonPrimitive(defaultCatNumId))
+                    put("sort_key", kotlinx.serialization.json.JsonPrimitive(0))
+                    put("pinned", kotlinx.serialization.json.JsonPrimitive(false))
+                    put("created_at", kotlinx.serialization.json.JsonPrimitive(0L))
+                    put("deleted_at", kotlinx.serialization.json.JsonPrimitive(delTime))
+                })
+            }
+        }
+
+        return kotlinx.serialization.json.buildJsonObject {
+            put("categories", outCategories)
+            put("favourites", outFavourites)
+        }
+    }
+
+    fun mergeAndBuildKotatsuSyncHistoryPayload(remoteRoot: JsonObject): JsonObject {
+        val remoteHistory = remoteRoot["history"]?.jsonArray.orEmpty()
+        val remoteMangaJsonById = LinkedHashMap<Long, JsonObject>()
+        val historyByMangaId = LinkedHashMap<Long, ReadingHistoryEntry>()
+        currentData.history.forEach { historyByMangaId[it.manga.id] = it }
+        val deletedHist = currentData.settings.deletedHistoryIds.toMutableMap()
+        for (el in remoteHistory) {
+            val obj = el.jsonObject
+            val mangaObj = obj["manga"]?.jsonObject ?: continue
+            val parsedManga = parseAndroidMangaObject(mangaObj) ?: continue
+            remoteMangaJsonById[parsedManga.id] = mangaObj
+            val chapterId = obj["chapter_id"]?.jsonPrimitive?.longOrNull ?: 0L
+            val page = obj["page"]?.jsonPrimitive?.intOrNull ?: 0
+            val updatedAt = obj["updated_at"]?.jsonPrimitive?.longOrNull ?: 0L
+            val deletedAt = obj["deleted_at"]?.jsonPrimitive?.longOrNull ?: 0L
+            if (deletedAt > 0L) {
+                val localEntry = historyByMangaId[parsedManga.id]
+                if (localEntry != null && deletedAt >= localEntry.updatedAt) {
+                    historyByMangaId.remove(parsedManga.id)
+                    deletedHist[parsedManga.id] = deletedAt
+                }
+            } else {
+                val localDeletedAt = deletedHist[parsedManga.id] ?: 0L
+                if (updatedAt > localDeletedAt) {
+                    deletedHist.remove(parsedManga.id)
+                    val local = historyByMangaId[parsedManga.id]
+                    if (local == null || updatedAt > local.updatedAt) {
+                        val combinedRead = (local?.readChapterIds.orEmpty()) +
+                                (if (chapterId != 0L) setOf(chapterId) else emptySet())
+                        historyByMangaId[parsedManga.id] = ReadingHistoryEntry(
+                            manga = local?.manga ?: parsedManga,
+                            lastChapterId = if (chapterId != 0L) chapterId else (local?.lastChapterId ?: 0L),
+                            lastChapterTitle = local?.takeIf { it.lastChapterId == chapterId }?.lastChapterTitle
+                                ?: "Chapter (Synced)",
+                            lastChapterNumber = local?.takeIf { it.lastChapterId == chapterId }?.lastChapterNumber ?: 0f,
+                            lastPageIndex = page,
+                            readChapterIds = combinedRead,
+                            updatedAt = updatedAt
+                        )
+                    }
+                }
+            }
+        }
+        currentData = currentData.copy(
+            history = historyByMangaId.values.sortedByDescending { it.updatedAt },
+            settings = currentData.settings.copy(deletedHistoryIds = deletedHist)
+        )
+        saveToDisk()
+        val sampleHistObj = remoteHistory.firstOrNull()?.jsonObject
+        val outHistory = kotlinx.serialization.json.buildJsonArray {
+            historyByMangaId.values.forEach { entry ->
+                add(kotlinx.serialization.json.buildJsonObject {
+                    put("manga_id", kotlinx.serialization.json.JsonPrimitive(entry.manga.id))
+                    val rawMangaJson = remoteMangaJsonById[entry.manga.id] ?: entry.manga.toSyncMangaJson()
+                    put("manga", sanitizeSyncMangaJson(rawMangaJson))
+                    put("created_at", kotlinx.serialization.json.JsonPrimitive(entry.manga.addedAt))
+                    put("updated_at", kotlinx.serialization.json.JsonPrimitive(entry.updatedAt))
+                    put("chapter_id", kotlinx.serialization.json.JsonPrimitive(entry.lastChapterId))
+                    put("page", kotlinx.serialization.json.JsonPrimitive(entry.lastPageIndex))
+                    put("scroll", kotlinx.serialization.json.JsonPrimitive(0))
+                    put("percent", kotlinx.serialization.json.JsonPrimitive(0f))
+                    if (sampleHistObj == null || "chapters" in sampleHistObj) {
+                        put("chapters", kotlinx.serialization.json.JsonPrimitive(entry.readChapterIds.size))
+                    }
+                    put("deleted_at", kotlinx.serialization.json.JsonPrimitive(0L))
+                })
+            }
+        }
+        return kotlinx.serialization.json.buildJsonObject {
+            put("history", outHistory)
+        }
+    }
+
+    private fun sanitizeSyncMangaJson(obj: JsonObject): JsonObject =
+        kotlinx.serialization.json.buildJsonObject {
+            put("manga_id", obj["manga_id"] ?: kotlinx.serialization.json.JsonPrimitive(0L))
+            put("title", kotlinx.serialization.json.JsonPrimitive(obj["title"]?.jsonPrimitive?.contentOrNull.orEmpty()))
+            put("alt_title", kotlinx.serialization.json.JsonPrimitive(obj["alt_title"]?.jsonPrimitive?.contentOrNull.orEmpty()))
+            put("url", kotlinx.serialization.json.JsonPrimitive(obj["url"]?.jsonPrimitive?.contentOrNull.orEmpty()))
+            put("public_url", kotlinx.serialization.json.JsonPrimitive(obj["public_url"]?.jsonPrimitive?.contentOrNull.orEmpty()))
+            put("rating", obj["rating"] ?: kotlinx.serialization.json.JsonPrimitive(-1f))
+            put("content_rating", obj["content_rating"] ?: kotlinx.serialization.json.JsonNull)
+            put("cover_url", kotlinx.serialization.json.JsonPrimitive(obj["cover_url"]?.jsonPrimitive?.contentOrNull.orEmpty()))
+            put("large_cover_url", kotlinx.serialization.json.JsonPrimitive(obj["large_cover_url"]?.jsonPrimitive?.contentOrNull.orEmpty()))
+            put("tags", obj["tags"] ?: kotlinx.serialization.json.buildJsonArray { })
+            put("state", obj["state"] ?: kotlinx.serialization.json.JsonNull)
+            put("author", kotlinx.serialization.json.JsonPrimitive(obj["author"]?.jsonPrimitive?.contentOrNull.orEmpty()))
+            put(
+                "source",
+                kotlinx.serialization.json.JsonPrimitive(
+                    obj["source"]?.jsonPrimitive?.contentOrNull.orEmpty().substringAfter("plugin.jar:")
+                )
+            )
+            put("nsfw", obj["nsfw"] ?: kotlinx.serialization.json.JsonPrimitive(false))
+        }
 }
+
+

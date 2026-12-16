@@ -1,6 +1,7 @@
 package com.kishore.kotatsu
 
 import androidx.compose.ui.window.Tray
+import androidx.compose.ui.graphics.asComposeImageBitmap
 import org.koitharu.kotatsu.parsers.model.ContentRating
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
@@ -82,6 +83,7 @@ import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.ImageRequest
+import coil3.request.maxBitmapSize
 import coil3.size.Size
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -263,6 +265,7 @@ private fun openFolderCrossPlatform(dir: File) {
 fun MangaCoverWithBadge(
     coverUrl: String?,
     title: String,
+    refererUrl: String = "",
     newChaptersCount: Int = 0,
     isDownloaded: Boolean = false,
     progressFraction: Float? = null,
@@ -270,14 +273,22 @@ fun MangaCoverWithBadge(
     modifier: Modifier = Modifier
 ) {
     val platformContext = LocalPlatformContext.current
-    val coverRequest = remember(coverUrl) {
-        val origin = coverUrl?.let {
-            runCatching {
-                val uri = java.net.URI(it)
-                if (!uri.scheme.isNullOrBlank() && !uri.host.isNullOrBlank()) "${uri.scheme}://${uri.host}/" else null
-            }.getOrNull()
+    val effectiveCoverUrl = remember(coverUrl) {
+        val raw = coverUrl?.trim().orEmpty()
+        if (raw.startsWith("http", ignoreCase = true) && raw.substringBefore('?').endsWith(".avif", ignoreCase = true)) {
+            val encoded = java.net.URLEncoder.encode(raw, "UTF-8")
+            "https://wsrv.nl"
+        } else {
+            coverUrl
         }
-        val builder = ImageRequest.Builder(platformContext).data(coverUrl)
+    }
+    val coverRequest = remember(effectiveCoverUrl, refererUrl) {
+        val candidate = if (refererUrl.startsWith("http", ignoreCase = true)) refererUrl else effectiveCoverUrl.orEmpty()
+        val origin = runCatching {
+            val uri = java.net.URI(candidate)
+            if (!uri.scheme.isNullOrBlank() && !uri.host.isNullOrBlank()) "${uri.scheme}://${uri.host}/" else null
+        }.getOrNull()
+        val builder = ImageRequest.Builder(platformContext).data(effectiveCoverUrl)
         if (origin != null) {
             builder.httpHeaders(NetworkHeaders.Builder().set("Referer", origin).build())
         }
@@ -592,7 +603,29 @@ fun main(args: Array<String>) = application {
     var preloadedService by remember { mutableStateOf<MangaService?>(null) }
     var appSettings by remember { mutableStateOf(AppSettings()) }
     var startupStatus by remember { mutableStateOf("Loading library & settings...") }
-    var isWindowVisible by remember { mutableStateOf(true) }
+    val windowState = rememberWindowState(
+        width = 1280.dp,
+        height = 820.dp
+    )
+    var isWindowVisible by remember { mutableStateOf(!startMinimized) }
+    var awtWindowRef by remember { mutableStateOf<java.awt.Window?>(null) }
+
+    fun restoreMainWindow() {
+        windowState.isMinimized = false
+        isWindowVisible = true
+        java.awt.EventQueue.invokeLater {
+            awtWindowRef?.apply {
+                isVisible = true
+                if (this is java.awt.Frame && (extendedState and java.awt.Frame.ICONIFIED != 0)) {
+                    extendedState = java.awt.Frame.NORMAL
+                }
+                toFront()
+                requestFocus()
+            }
+        }
+    }
+
+
     var isReadingChapter by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -631,10 +664,7 @@ fun main(args: Array<String>) = application {
         delay(250L.milliseconds) // Brief smooth transition so the splash doesn't flash abruptly
     }
 
-    val windowState = rememberWindowState(
-        width = 1280.dp,
-        height = 820.dp
-    )
+
     val appIcon = rememberIcoPainter("app_icon.ico")
 
     // On Windows with undecorated = true, Maximized gives true borderless fullscreen without AWT exclusive-mode lockups!
@@ -655,15 +685,9 @@ fun main(args: Array<String>) = application {
             state = trayState,
             icon = appIcon ?: fallbackTrayIcon,
             tooltip = "Kotatsu Desktop (Background Updates Active)",
-            onAction = {
-                windowState.isMinimized = false
-                isWindowVisible = true
-            },
+            onAction = { restoreMainWindow() },
             menu = {
-                Item("Open Kotatsu Desktop", onClick = {
-                    windowState.isMinimized = false
-                    isWindowVisible = true
-                })
+                Item("Open Kotatsu Desktop", onClick = { restoreMainWindow() })
                 Separator()
                 Item("Quit Completely", onClick = {
                     exitApplication()
@@ -674,7 +698,7 @@ fun main(args: Array<String>) = application {
     }
 
     Window(
-        visible = true,
+        visible = isWindowVisible,
         onCloseRequest = {
             if (appSettings.runInBackgroundTray) {
                 isWindowVisible = false
@@ -687,25 +711,13 @@ fun main(args: Array<String>) = application {
         icon = appIcon,
         title = "Kotatsu Desktop",
     ) {
+        SideEffect { awtWindowRef = window }
         var availableAppUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
         var showAppUpdateDialog by remember { mutableStateOf(false) }
         var isInstallingUpdate by remember { mutableStateOf(false) }
         var updateInstallStatus by remember { mutableStateOf("") }
         val appUpdateScope = rememberCoroutineScope()
 
-        LaunchedEffect(isWindowVisible) {
-            if (!isWindowVisible) {
-                withFrameNanos { } // Ensure background update coroutines mount first
-                window.isVisible = false
-            } else {
-                window.isVisible = true
-                if (window.extendedState and java.awt.Frame.ICONIFIED != 0) {
-                    window.extendedState = java.awt.Frame.NORMAL
-                }
-                window.toFront()
-                window.requestFocus()
-            }
-        }
 
         fun applyMaximizedBounds(fullscreen: Boolean) {
             val ge = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment()
@@ -1226,10 +1238,10 @@ fun KotatsuApp(
     }
     val downloadManager = remember { ChapterDownloadManager(preloadedService) }
 
-
     setSingletonImageLoaderFactory { context ->
         val cacheDir = File(System.getProperty("user.home"), ".kotatsu-desktop/image_cache").apply { mkdirs() }
         ImageLoader.Builder(context)
+            .maxBitmapSize(Size.ORIGINAL)
             .components {
                 add(OkHttpNetworkFetcherFactory(callFactory = { preloadedService.httpClient }))
             }
@@ -1246,7 +1258,6 @@ fun KotatsuApp(
             }
             .build()
     }
-
 
     // History is now the default first page
     var activeTab by remember { mutableStateOf(AppTab.HISTORY) }
@@ -1265,6 +1276,87 @@ fun KotatsuApp(
     }
 
     var updateBannerText by remember { mutableStateOf<String?>(null) }
+    val appScope = rememberCoroutineScope()
+    var isScanningUpdates by remember { mutableStateOf(false) }
+    var updateScanStatusText by remember { mutableStateOf<String?>(null) }
+
+    fun triggerManualUpdateScan(targets: List<SavedManga> = userStore.getWatchedTitlesForUpdateCheck(appSettings.notifyAllTitles)) {
+        if (isScanningUpdates) return
+        if (targets.isEmpty()) {
+            updateScanStatusText = "No watched titles in Favorites or History yet."
+            return
+        }
+        appScope.launch {
+            isScanningUpdates = true
+            var checked = 0
+            var totalNew = 0
+            updateScanStatusText = "Checking ${targets.size} title(s) for new chapters..."
+
+            try {
+                preloadedService.checkFavoritesForUpdates(targets).collect { result ->
+                    checked++
+                    val freshChapters = result.freshDetails.chapters.orEmpty()
+                    val newlyDetected = userStore.updateCachedDetails(
+                        manga = result.freshDetails,
+                        source = result.source,
+                        freshChapters = freshChapters,
+                        isBackgroundUpdateCheck = true
+                    )
+                    val baseline = result.savedManga.lastCheckedChapterCount
+                    val countDiff = if (baseline > 0) (freshChapters.size - baseline).coerceAtLeast(0) else 0
+                    val diff = maxOf(newlyDetected, countDiff)
+
+                    if (diff > 0) {
+                        totalNew += diff
+                        userStore.updateFavoriteNewChapterCount(
+                            mangaId = result.savedManga.id,
+                            newCount = result.savedManga.newChaptersCount + diff,
+                            latestTotalChapters = freshChapters.size
+                        )
+                        val latestChTitle = freshChapters.lastOrNull()?.title
+                            ?: freshChapters.firstOrNull()?.title.orEmpty()
+                        userStore.recordUpdateFeedItem(
+                            manga = result.savedManga,
+                            newChaptersCount = diff,
+                            latestChapterTitle = latestChTitle
+                        )
+                    } else if (freshChapters.isNotEmpty() && baseline == 0) {
+                        userStore.updateFavoriteNewChapterCount(
+                            mangaId = result.savedManga.id,
+                            newCount = result.savedManga.newChaptersCount,
+                            latestTotalChapters = freshChapters.size
+                        )
+                    }
+
+                    refreshUserData()
+                    updateScanStatusText = "Checked $checked / ${targets.size} • Found $totalNew new chapter(s)..."
+                }
+
+                onSettingsChanged(appSettings.copy(lastAutoUpdateCheckMillis = System.currentTimeMillis()))
+                refreshUserData()
+
+                val summary = if (totalNew > 0) {
+                    "Done! Found $totalNew new chapter(s)."
+                } else {
+                    "All ${targets.size} watched titles are up to date!"
+                }
+                updateScanStatusText = summary
+                if (totalNew > 0) {
+                    updateBannerText = summary
+                    if (appSettings.notifyOnNewChapters) {
+                        DesktopNotifier.notifyNewChapters("New Manga Chapters Available", summary)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                updateScanStatusText = "Update check error: ${e.message}"
+            } finally {
+                isScanningUpdates = false
+            }
+        }
+    }
+
 
     LaunchedEffect(
         appSettings.autoCheckUpdatesEnabled,
@@ -1361,9 +1453,27 @@ fun KotatsuApp(
         }
     }
 
-
-
-
+    LaunchedEffect(
+        appSettings.kotatsuSyncEnabled,
+        appSettings.kotatsuSyncToken,
+        appSettings.kotatsuSyncIntervalHours
+    ) {
+        if (!appSettings.kotatsuSyncEnabled || appSettings.kotatsuSyncToken.isBlank()) return@LaunchedEffect
+        val intervalMs = appSettings.kotatsuSyncIntervalHours.coerceAtLeast(1) * 3_600_000L
+        while (true) {
+            val now = System.currentTimeMillis()
+            if (now - appSettings.lastKotatsuSyncMillis >= intervalMs) {
+                KotatsuSyncClient.syncAll(
+                    appSettings = appSettings,
+                    userStore = userStore,
+                    onSettingsUpdated = onSettingsChanged
+                ).onSuccess {
+                    refreshUserData()
+                }
+            }
+            delay((15 * 60_000L).milliseconds)
+        }
+    }
 
     var lockedSource by remember { mutableStateOf<MangaParserSource?>(null) }
     var selectedMangaPair by remember { mutableStateOf<Pair<Manga, MangaParserSource>?>(null) }
@@ -1678,6 +1788,7 @@ fun KotatsuApp(
                             isCompactGrid = appSettings.compactGrid,
                             userStore = userStore,
                             service = preloadedService,
+
                             downloadManager = downloadManager,
                             onDataChanged = { refreshUserData() },
                             onOpenEntry = { entry ->
@@ -1697,6 +1808,9 @@ fun KotatsuApp(
                             service = preloadedService,
                             userStore = userStore,
                             downloadManager = downloadManager,
+                            isCheckingUpdates = isScanningUpdates,
+                            updateStatusText = updateScanStatusText,
+                            onCheckUpdates = { triggerManualUpdateScan(favoritesList) },
                             onDataChanged = { refreshUserData() },
                             onOpenManga = { saved ->
                                 val manga = saved.toKotatsuManga()
@@ -1729,6 +1843,9 @@ fun KotatsuApp(
                             userStore = userStore,
                             service = preloadedService,
                             downloadManager = downloadManager,
+                            isCheckingUpdates = isScanningUpdates,
+                            externalUpdateStatus = updateScanStatusText,
+                            onCheckUpdatesNow = { triggerManualUpdateScan() },
                             onSettingsChanged = onSettingsChanged,
                             onDataRestoredOrCleared = { refreshUserData() }
                         )
@@ -1747,24 +1864,28 @@ fun KotatsuApp(
                             })
 
                         AppTab.UPDATES -> UpdatesFeedScreen(
-                            userStore = userStore,
-                            service = preloadedService,
-                            appSettings = appSettings,
-                            onSettingsChanged = onSettingsChanged,
-                            onDataChanged = { refreshUserData() },
-                            onOpenMangaById = { mangaId ->
-                                userStore.clearFavoriteNewChapterBadge(mangaId)
-                                userStore.removeUpdateFeedItem(mangaId)
-                                refreshUserData()
-                                val saved = userStore.getFavorites().find { it.id == mangaId }
-                                    ?: userStore.getHistory().find { it.manga.id == mangaId }?.manga
-                                val manga = saved?.toKotatsuManga()
-                                val src = saved?.let { runCatching { MangaParserSource.valueOf(it.sourceName) }.getOrNull() }
-                                if (manga != null && src != null) {
-                                    selectedMangaPair = manga to src
-                                }
+
+                        userStore = userStore,
+                        service = preloadedService,
+                        appSettings = appSettings,
+                        isCheckingFeeds = isScanningUpdates,
+                        feedStatusText = updateScanStatusText,
+                        onCheckFeeds = { triggerManualUpdateScan() },
+                        onSettingsChanged = onSettingsChanged,
+                        onDataChanged = { refreshUserData() },
+                        onOpenMangaById = { mangaId ->
+                            userStore.clearFavoriteNewChapterBadge(mangaId)
+                            userStore.removeUpdateFeedItem(mangaId)
+                            refreshUserData()
+                            val saved = userStore.getFavorites().find { it.id == mangaId }
+                                ?: userStore.getHistory().find { it.manga.id == mangaId }?.manga
+                            val manga = saved?.toKotatsuManga()
+                            val src = saved?.let { runCatching { MangaParserSource.valueOf(it.sourceName) }.getOrNull() }
+                            if (manga != null && src != null) {
+                                selectedMangaPair = manga to src
                             }
-                        )
+                        }
+                    )
                     }
                 }
             }
@@ -1886,8 +2007,7 @@ private enum class SettingsSubScreen(
 ) {
     APPEARANCE("Appearance & General", "Dark theme, incognito mode, language, and content filters", Icons.Rounded.Palette),
     READER("Reader & Display", "Reading mode, RTL direction, page fit, background, and HUD", Icons.Rounded.AutoStories),
-    TRACKERS("Tracking & Sync", "AniList, MyAnimeList, and Kitsu account sync", Icons.Rounded.Sync),
-
+    TRACKERS("Tracking & Sync", "Kotatsu Sync (Android), AniList, and MangaBaka", Icons.Rounded.Sync),
     SOURCES("Sources & Parsers", "Manage sources, browse catalog, enable all, and auto-updates", Icons.Rounded.Extension),
     UPDATES("Updates & Notifications", "Auto-update schedule, Windows alerts, and manual check", Icons.Rounded.Notifications),
     DOWNLOADS("Downloads & Storage", "Offline folder location, image cache size, and storage cleanup", Icons.Rounded.Folder),
@@ -1905,12 +2025,16 @@ fun SettingsScreen(
     userStore: UserDataStore,
     service: MangaService,
     downloadManager: ChapterDownloadManager,
+    isCheckingUpdates: Boolean = false,
+    externalUpdateStatus: String? = null,
+    onCheckUpdatesNow: () -> Unit = {},
     onSettingsChanged: (AppSettings) -> Unit,
     onDataRestoredOrCleared: () -> Unit
-) {
+)
+ {
     var activeSubScreen by remember { mutableStateOf<SettingsSubScreen?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
-    var isCheckingNow by remember { mutableStateOf(false) }
+
     val scrollState = rememberScrollState()
     val settingsScope = rememberCoroutineScope()
 
@@ -2402,6 +2526,228 @@ fun SettingsScreen(
                 }
 
                 SettingsSubScreen.TRACKERS -> {
+                    var syncServerInput by remember(appSettings.kotatsuSyncServerUrl) {
+                        mutableStateOf(appSettings.kotatsuSyncServerUrl)
+                    }
+                    var syncEmailInput by remember(appSettings.kotatsuSyncEmail) {
+                        mutableStateOf(appSettings.kotatsuSyncEmail)
+                    }
+                    var syncPasswordInput by remember { mutableStateOf("") }
+                    var isSyncBusy by remember { mutableStateOf(false) }
+                    val isKotatsuSignedIn = appSettings.kotatsuSyncToken.isNotBlank()
+
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Kotatsu Synchronization",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = if (isKotatsuSignedIn) {
+                                            "Signed in as ${appSettings.kotatsuSyncEmail.ifBlank { "Account" }}"
+                                        } else {
+                                            "Sync Favorites, Categories & Reading History with Kotatsu-Redo on Android"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isKotatsuSignedIn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                                if (isKotatsuSignedIn) {
+                                    Switch(
+                                        checked = appSettings.kotatsuSyncEnabled,
+                                        onCheckedChange = { enabled ->
+                                            onSettingsChanged(appSettings.copy(kotatsuSyncEnabled = enabled))
+                                        }
+                                    )
+                                }
+                            }
+
+                            HorizontalDivider()
+
+                            Text(
+                                text = "Sync Server Preset",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(
+                                    "https://sync.kotatsuredo.app" to "Kotatsu-Redo (Default)",
+                                    "https://kotatsu.cringe-studios.com" to "Kotatsu-Redo(cringe-studio)",
+                                    "https://shirizu.org" to "shirizu.org"
+                                ).forEach { (presetUrl, label) ->
+                                    FilterChip(
+                                        selected = syncServerInput.trim().trimEnd('/').equals(presetUrl, ignoreCase = true),
+                                        onClick = { syncServerInput = presetUrl },
+                                        label = { Text(label) }
+                                    )
+                                }
+                            }
+
+                            OutlinedTextField(
+                                value = syncServerInput,
+                                onValueChange = { syncServerInput = it },
+                                label = { Text("Server Address (or Self-Hosted URL)") },
+                                placeholder = { Text("https://sync.kotatsuredo.app") },
+                                singleLine = true,
+                                enabled = !isKotatsuSignedIn,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            if (!isKotatsuSignedIn) {
+                                OutlinedTextField(
+                                    value = syncEmailInput,
+                                    onValueChange = { syncEmailInput = it },
+                                    label = { Text("Email") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedTextField(
+                                    value = syncPasswordInput,
+                                    onValueChange = { syncPasswordInput = it },
+                                    label = { Text("Password") },
+                                    singleLine = true,
+                                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                Button(
+                                    enabled = syncEmailInput.isNotBlank() && syncPasswordInput.isNotBlank() && !isSyncBusy,
+                                    onClick = {
+                                        isSyncBusy = true
+                                        statusMessage = "Signing in to Kotatsu Sync..."
+                                        settingsScope.launch {
+                                            val cleanUrl = syncServerInput.trim().ifBlank { "https://kotatsuredo.app" }
+                                            KotatsuSyncClient.authenticate(
+                                                serverUrl = cleanUrl,
+                                                email = syncEmailInput.trim(),
+                                                password = syncPasswordInput
+                                            ).onSuccess { token ->
+                                                val updated = appSettings.copy(
+                                                    kotatsuSyncEnabled = true,
+                                                    kotatsuSyncServerUrl = cleanUrl,
+                                                    kotatsuSyncEmail = syncEmailInput.trim(),
+                                                    kotatsuSyncToken = token
+                                                )
+                                                onSettingsChanged(updated)
+                                                syncPasswordInput = ""
+
+                                                KotatsuSyncClient.syncAll(
+                                                    appSettings = updated,
+                                                    userStore = userStore,
+                                                    onSettingsUpdated = onSettingsChanged
+                                                ).onSuccess { summary ->
+                                                    onDataRestoredOrCleared()
+                                                    statusMessage =
+                                                        "Signed in & synced! (${summary.favoritesSynced} favorites, ${summary.historySynced} history)"
+                                                }.onFailure { syncErr ->
+                                                    statusMessage = "Signed in, but initial sync failed: ${syncErr.message}"
+                                                }
+                                            }.onFailure { err ->
+                                                statusMessage = err.message ?: "Kotatsu Sync login failed"
+                                            }
+                                            isSyncBusy = false
+                                        }
+                                    }
+                                ) {
+                                    Icon(Icons.Rounded.Login, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(if (isSyncBusy) "Connecting..." else "Sign In & Sync")
+                                }
+                            } else {
+                                val lastSyncedText = remember(appSettings.lastKotatsuSyncMillis) {
+                                    if (appSettings.lastKotatsuSyncMillis <= 0L) "Never"
+                                    else {
+                                        val instant = java.time.Instant.ofEpochMilli(appSettings.lastKotatsuSyncMillis)
+                                        java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm")
+                                            .withZone(java.time.ZoneId.systemDefault())
+                                            .format(instant)
+                                    }
+                                }
+                                Text(
+                                    text = "Last synced: $lastSyncedText",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.secondary
+                                )
+                                statusMessage?.let { msg ->
+                                    Text(
+                                        text = msg,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text("Auto-Sync Interval", style = MaterialTheme.typography.bodyMedium)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        listOf(1 to "Every 1h", 3 to "Every 3h", 6 to "Every 6h", 12 to "Every 12h", 24 to "Daily").forEach { (hrs, label) ->
+                                            FilterChip(
+                                                selected = appSettings.kotatsuSyncIntervalHours == hrs,
+                                                onClick = {
+                                                    onSettingsChanged(appSettings.copy(kotatsuSyncIntervalHours = hrs))
+                                                },
+                                                label = { Text(label) }
+                                            )
+                                        }
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Button(
+                                        enabled = !isSyncBusy,
+                                        onClick = {
+                                            isSyncBusy = true
+                                            statusMessage = "Syncing with ${appSettings.kotatsuSyncServerUrl}..."
+                                            settingsScope.launch {
+                                                KotatsuSyncClient.syncAll(
+                                                    appSettings = appSettings,
+                                                    userStore = userStore,
+                                                    onSettingsUpdated = onSettingsChanged
+                                                ).onSuccess { summary ->
+                                                    onDataRestoredOrCleared()
+                                                    statusMessage =
+                                                        "Sync complete! ${summary.favoritesSynced} favorites, ${summary.categoriesSynced} categories, ${summary.historySynced} history."
+                                                }.onFailure { err ->
+                                                    statusMessage = err.message ?: "Sync failed"
+                                                }
+                                                isSyncBusy = false
+                                            }
+                                        }
+                                    ) {
+                                        Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(if (isSyncBusy) "Syncing..." else "Sync Now")
+                                    }
+                                    OutlinedButton(
+                                        enabled = !isSyncBusy,
+                                        onClick = {
+                                            onSettingsChanged(
+                                                appSettings.copy(
+                                                    kotatsuSyncEnabled = false,
+                                                    kotatsuSyncToken = ""
+                                                )
+                                            )
+                                            statusMessage = "Signed out of Kotatsu Sync."
+                                        }
+                                    ) {
+                                        Text("Sign Out", color = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     var anilistInput by remember(appSettings.anilistAccessToken) { mutableStateOf(appSettings.anilistAccessToken) }
                     var mangabakaInput by remember(appSettings.mangabakaAccessToken) { mutableStateOf(appSettings.mangabakaAccessToken) }
                     var isVerifying by remember { mutableStateOf(false) }
@@ -2904,43 +3250,12 @@ fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Button(
-                                    enabled = !isCheckingNow,
-                                    onClick = {
-                                        settingsScope.launch {
-                                            isCheckingNow = true
-                                            val favs = userStore.getWatchedTitlesForUpdateCheck(appSettings.notifyAllTitles)
-                                            var foundTotal = 0
-                                            statusMessage = "Checking ${favs.size} favorite(s)..."
-                                            service.checkFavoritesForUpdates(favs).collect { res ->
-                                                val freshCh = res.freshDetails.chapters.orEmpty()
-                                                val added = userStore.updateCachedDetails(
-                                                    manga = res.freshDetails,
-                                                    source = res.source,
-                                                    freshChapters = freshCh,
-                                                    isBackgroundUpdateCheck = true
-                                                )
-                                                if (added > 0) {
-                                                    foundTotal += added
-                                                    userStore.updateFavoriteNewChapterCount(
-                                                        mangaId = res.savedManga.id,
-                                                        newCount = res.savedManga.newChaptersCount + added,
-                                                        latestTotalChapters = freshCh.size
-                                                    )
-                                                }
-                                            }
-                                            onDataRestoredOrCleared()
-                                            onSettingsChanged(appSettings.copy(lastAutoUpdateCheckMillis = System.currentTimeMillis()))
-                                            statusMessage = if (foundTotal > 0) {
-                                                "Found $foundTotal new chapter(s)! Badges updated in Favorites."
-                                            } else {
-                                                "All ${favs.size} favorites are up to date!"
-                                            }
-                                            isCheckingNow = false
-                                        }
-                                    }
+                                    enabled = !isCheckingUpdates,
+                                    onClick = { onCheckUpdatesNow() }
                                 ) {
-                                    Text(if (isCheckingNow) "Checking..." else "Check for Updates Now")
+                                    Text(if (isCheckingUpdates) "Checking..." else "Check for Updates Now")
                                 }
+
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -2999,7 +3314,9 @@ fun SettingsScreen(
                                 Switch(
                                     checked = appSettings.launchOnStartupMinimized,
                                     onCheckedChange = { enabled ->
-                                        runCatching { StartupManager.setAutoStartEnabled(enabled) }
+                                        StartupManager.setAutoStartEnabled(enabled)
+                                            .onSuccess { msg -> statusMessage = msg }
+                                            .onFailure { err -> statusMessage = "Startup error: ${err.message}" }
                                         onSettingsChanged(
                                             appSettings.copy(
                                                 launchOnStartupMinimized = enabled,
@@ -3589,7 +3906,16 @@ fun SettingsScreen(
             }
         }
     }
-}
+     (externalUpdateStatus ?: statusMessage)?.let { msg ->
+         Text(
+             text = msg,
+             style = MaterialTheme.typography.bodyMedium,
+             color = MaterialTheme.colorScheme.primary,
+             fontWeight = FontWeight.SemiBold
+         )
+     }
+
+ }
 
 @OptIn(DirectParsersAccess::class)
 @Composable
@@ -4077,16 +4403,16 @@ fun SavedLibraryScreen(
     service: MangaService,
     userStore: UserDataStore,
     downloadManager: ChapterDownloadManager,
+    isCheckingUpdates: Boolean = false,
+    updateStatusText: String? = null,
+    onCheckUpdates: () -> Unit = {},
     onDataChanged: () -> Unit,
     onOpenManga: (SavedManga) -> Unit,
     showSnowCap: Boolean = false
 ) {
-    val scope = rememberCoroutineScope()
-    var isCheckingUpdates by remember { mutableStateOf(false) }
-    var updateStatusText by remember { mutableStateOf<String?>(null) }
     var cacheRefreshTick by remember { mutableStateOf(0) }
     val downloadTasks by downloadManager.tasks.collectAsState()
-
+    val scope = rememberCoroutineScope()
 
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
@@ -4099,42 +4425,9 @@ fun SavedLibraryScreen(
 
             if (items.isNotEmpty()) {
                 Button(
-                    enabled = !isCheckingUpdates, onClick = {
-                        scope.launch {
-                            isCheckingUpdates = true
-                            var checkedCount = 0
-                            var totalNewChapters = 0
-                            updateStatusText = "Checking ${items.size} favorite(s) for new chapters..."
-
-                            try {
-                                service.checkFavoritesForUpdates(items).collect { result ->
-                                    checkedCount++
-                                    val freshChapters = result.freshDetails.chapters.orEmpty()
-                                    val added = userStore.updateCachedDetails(
-                                        manga = result.freshDetails,
-                                        source = result.source,
-                                        freshChapters = freshChapters,
-                                        isBackgroundUpdateCheck = true
-                                    )
-                                    totalNewChapters += added
-                                    cacheRefreshTick++
-                                    updateStatusText =
-                                        "Checked $checkedCount / ${items.size} • Found $totalNewChapters new chapter(s)..."
-                                }
-                                updateStatusText = if (totalNewChapters > 0) {
-                                    "Done! Found $totalNewChapters new chapter(s) across your library."
-                                } else {
-                                    "All ${items.size} favorites are up to date!"
-                                }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                updateStatusText = "Update check error: ${e.message}"
-                            } finally {
-                                isCheckingUpdates = false
-                            }
-                        }
-                    }) {
+                    enabled = !isCheckingUpdates,
+                    onClick = { onCheckUpdates() }
+                ) {
                     Text(if (isCheckingUpdates) "Checking..." else "Check for Updates")
                 }
             }
@@ -4265,6 +4558,7 @@ fun SavedLibraryScreen(
                                     title = saved.title,
                                     newChaptersCount = newCount,
                                     isDownloaded = isDownloaded,
+                                    refererUrl = saved.publicUrl,
                                     progressFraction = if (cachedChapters.isNotEmpty()) favProgress else null,
                                     showSnowCap = showSnowCap,
                                     modifier = Modifier
@@ -4379,6 +4673,7 @@ fun SavedLibraryScreen(
                                     coverUrl = saved.coverUrl,
                                     title = saved.title,
                                     newChaptersCount = newCount,
+                                    refererUrl = saved.publicUrl,
                                     progressFraction = if (cachedChapters.isNotEmpty()) favProgress else null,
                                     showSnowCap = showSnowCap,
                                     modifier = Modifier
@@ -4546,75 +4841,22 @@ fun UpdatesFeedScreen(
     userStore: UserDataStore,
     service: MangaService,
     appSettings: AppSettings,
+    isCheckingFeeds: Boolean = false,
+    feedStatusText: String? = null,
+    onCheckFeeds: () -> Unit = {},
     onSettingsChanged: (AppSettings) -> Unit,
     onDataChanged: () -> Unit,
     onOpenMangaById: (Long) -> Unit
 ) {
-    val scope = rememberCoroutineScope()
     var feedTick by remember { mutableStateOf(0) }
     var feedMenuExpanded by remember { mutableStateOf(false) }
-    var isCheckingFeeds by remember { mutableStateOf(false) }
-    var feedStatusText by remember { mutableStateOf<String?>(null) }
+    var localFeedMessage by remember { mutableStateOf<String?>(null) }
 
-    val feedItems = remember(feedTick) { userStore.getUpdateFeed() }
+    val feedItems = remember(feedTick, isCheckingFeeds) { userStore.getUpdateFeed() }
 
     fun runFeedScanNow() {
-        if (isCheckingFeeds) return
-        scope.launch {
-            isCheckingFeeds = true
-            val watched = userStore.getWatchedTitlesForUpdateCheck(appSettings.notifyAllTitles)
-            if (watched.isEmpty()) {
-                feedStatusText = "No watched titles in Favorites or History yet."
-                isCheckingFeeds = false
-                return@launch
-            }
-            var checked = 0
-            var totalNew = 0
-            feedStatusText = "Checking ${watched.size} title(s) for new chapters..."
-
-            service.checkFavoritesForUpdates(watched).collect { res ->
-                checked++
-                val freshCh = res.freshDetails.chapters.orEmpty()
-                val added = userStore.updateCachedDetails(
-                    manga = res.freshDetails,
-                    source = res.source,
-                    freshChapters = freshCh,
-                    isBackgroundUpdateCheck = true
-                )
-                val baseline = res.savedManga.lastCheckedChapterCount
-                val countDiff = if (baseline > 0) (freshCh.size - baseline).coerceAtLeast(0) else 0
-                val diff = maxOf(added, countDiff)
-
-                if (diff > 0) {
-                    totalNew += diff
-                    userStore.updateFavoriteNewChapterCount(
-                        mangaId = res.savedManga.id,
-                        newCount = res.savedManga.newChaptersCount + diff,
-                        latestTotalChapters = freshCh.size
-                    )
-                    val latestTitle = freshCh.lastOrNull()?.title ?: freshCh.firstOrNull()?.title.orEmpty()
-                    userStore.recordUpdateFeedItem(res.savedManga, diff, latestTitle)
-                } else if (freshCh.isNotEmpty() && baseline == 0) {
-                    userStore.updateFavoriteNewChapterCount(
-                        mangaId = res.savedManga.id,
-                        newCount = res.savedManga.newChaptersCount,
-                        latestTotalChapters = freshCh.size
-                    )
-                }
-                feedTick++
-                feedStatusText = "Checked $checked / ${watched.size} • Found $totalNew new chapter(s)..."
-            }
-
-            onSettingsChanged(appSettings.copy(lastAutoUpdateCheckMillis = System.currentTimeMillis()))
-            onDataChanged()
-            feedTick++
-            feedStatusText = if (totalNew > 0) {
-                "Done! Found $totalNew new chapter(s)."
-            } else {
-                "All ${watched.size} watched titles are up to date!"
-            }
-            isCheckingFeeds = false
-        }
+        localFeedMessage = null
+        onCheckFeeds()
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
@@ -4676,7 +4918,7 @@ fun UpdatesFeedScreen(
                                 userStore.clearAllUpdateFeed()
                                 feedTick++
                                 onDataChanged()
-                                feedStatusText = "Cleared all chapter updates."
+                                localFeedMessage = "Cleared all chapter updates."
                                 feedMenuExpanded = false
                             }
                         )
@@ -4730,6 +4972,7 @@ fun UpdatesFeedScreen(
                             MangaCoverWithBadge(
                                 coverUrl = item.coverUrl,
                                 title = item.mangaTitle,
+
                                 newChaptersCount = item.newChaptersCount,
                                 modifier = Modifier.width(60.dp).height(88.dp).clip(RoundedCornerShape(8.dp))
                             )
@@ -4772,6 +5015,16 @@ fun UpdatesFeedScreen(
             }
         }
     }
+    (feedStatusText ?: localFeedMessage)?.let { msg ->
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = msg,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+
 }
 
 @Composable
@@ -4929,6 +5182,7 @@ fun ReadingHistoryScreen(
                                                                     coverUrl = entry.manga.coverUrl,
                                                                     title = entry.manga.title,
                                                                     newChaptersCount = newCount,
+                                                                    refererUrl = entry.manga.publicUrl,
                                                                     isDownloaded = isDownloaded,
                                                                     progressFraction = if (cachedChapters.isNotEmpty()) progress else null,
                                                                     showSnowCap = showSnowCap,
@@ -5010,6 +5264,7 @@ fun ReadingHistoryScreen(
                                                     coverUrl = entry.manga.coverUrl,
                                                     title = entry.manga.title,
                                                     newChaptersCount = newCount,
+                                                    refererUrl = entry.manga.publicUrl,
                                                     isDownloaded = isDownloaded,
                                                     progressFraction = if (cachedChapters.isNotEmpty()) progress else null,
                                                     showSnowCap = showSnowCap,
@@ -6838,7 +7093,6 @@ fun MangaPageImage(
         }
     }
 
-
     val platformContext = LocalPlatformContext.current
     val finalUrl = resolvedUrl
     when {
@@ -6858,6 +7112,7 @@ fun MangaPageImage(
             var imageLoadError by remember(finalUrl) { mutableStateOf<String?>(null) }
             var isImageLoading by remember(finalUrl) { mutableStateOf(true) }
             var retryAttempt by remember(finalUrl) { mutableStateOf(0) }
+            var slicedTiles by remember(finalUrl) { mutableStateOf<List<androidx.compose.ui.graphics.ImageBitmap>?>(null) }
 
             val baseReferer = remember(source, refererUrl) {
                 runCatching { service.getSourceBaseUrl(source) }.getOrDefault(refererUrl)
@@ -6867,7 +7122,11 @@ fun MangaPageImage(
                 if (isLocalFile) finalUrl else service.applyImageProxy(finalUrl, appSettings)
             }
             val use32BitColor = appSettings.trueColor32Bit && !appSettings.dataSaverEnabled
-            val targetSize = if (appSettings.dataSaverEnabled) Size(1080, 1920) else Size.ORIGINAL
+            val targetSize = if (appSettings.dataSaverEnabled) {
+                Size(coil3.size.Dimension.Pixels(1080), coil3.size.Dimension.Undefined)
+            } else {
+                Size.ORIGINAL
+            }
 
             val request = remember(effectiveUrl, baseReferer, retryAttempt, appSettings.dataSaverEnabled) {
                 val builder = if (isLocalFile) {
@@ -6879,15 +7138,10 @@ fun MangaPageImage(
                 }
                 builder
                     .size(targetSize)
+                    .maxBitmapSize(Size.ORIGINAL)
                     .build()
             }
 
-
-
-
-
-
-            // Auto-retry transient network hiccups up to 2 times instead of staying blank
             LaunchedEffect(imageLoadError) {
                 if (imageLoadError != null && retryAttempt < 2) {
                     delay(600L.milliseconds)
@@ -6897,50 +7151,86 @@ fun MangaPageImage(
                 }
             }
 
-            Box(modifier = modifier, contentAlignment = Alignment.Center) {
-                AsyncImage(
-                    model = request,
-                    contentDescription = "Manga Page",
-                    contentScale = contentScale,
-                    alignment = alignment,
-                    colorFilter = colorFilter,
-                    filterQuality = if (use32BitColor) FilterQuality.High else FilterQuality.Low,
-                    onLoading = {
-                        isImageLoading = true
-                        imageLoadError = null
-                    },
-                    onSuccess = {
-                        isImageLoading = false
-                        imageLoadError = null
-                    },
-                    onError = { state ->
-                        isImageLoading = false
-                        imageLoadError = state.result.throwable.message ?: "Unknown image error"
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                )
-
-                if (isImageLoading) {
-                    CircularProgressIndicator(color = Color.White)
-                } else if (imageLoadError != null && retryAttempt >= 2) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = "Failed to load page: $imageLoadError",
-                            color = MaterialTheme.colorScheme.error
+            val tiles = slicedTiles
+            if (tiles != null) {
+                // Render each <=2048px vertical slice at full horizontal resolution (bypasses 4096px GPU texture cap)
+                Column(modifier = modifier) {
+                    tiles.forEach { tileBitmap ->
+                        Image(
+                            bitmap = tileBitmap,
+                            contentDescription = "Manga Page Slice",
+                            contentScale = ContentScale.FillWidth,
+                            colorFilter = colorFilter,
+                            filterQuality = FilterQuality.High,
+                            modifier = Modifier.fillMaxWidth()
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedButton(onClick = {
-                            imageLoadError = null
+                    }
+                }
+            } else {
+                Box(modifier = modifier, contentAlignment = Alignment.Center) {
+                    AsyncImage(
+                        model = request,
+                        contentDescription = "Manga Page",
+                        contentScale = contentScale,
+                        alignment = alignment,
+                        colorFilter = colorFilter,
+                        filterQuality = if (use32BitColor) FilterQuality.High else FilterQuality.Low,
+                        onLoading = {
                             isImageLoading = true
-                            retryAttempt++
-                        }) {
-                            Text("Retry Page", color = Color.White)
+                            imageLoadError = null
+                        },
+                        onSuccess = { state ->
+                            isImageLoading = false
+                            imageLoadError = null
+                            // Slice tall webtoon strips (> 4096px) into crisp 2048px vertical chunks
+                            val bmpImage = state.result.image as? coil3.BitmapImage
+                            val skiaBitmap = bmpImage?.bitmap
+                            if (skiaBitmap != null && skiaBitmap.height > 4096 && contentScale == ContentScale.FillWidth) {
+                                val chunkHeight = 2048
+                                val chunks = mutableListOf<androidx.compose.ui.graphics.ImageBitmap>()
+                                var y = 0
+                                while (y < skiaBitmap.height) {
+                                    val h = minOf(chunkHeight, skiaBitmap.height - y)
+                                    val sub = org.jetbrains.skia.Bitmap()
+                                    if (skiaBitmap.extractSubset(sub, org.jetbrains.skia.IRect.makeXYWH(0, y, skiaBitmap.width, h))) {
+                                        sub.setImmutable()
+                                        chunks.add(sub.asComposeImageBitmap())
+                                    }
+                                    y += h
+                                }
+                                if (chunks.isNotEmpty()) {
+                                    slicedTiles = chunks
+                                }
+                            }
+                        },
+                        onError = { state ->
+                            isImageLoading = false
+                            imageLoadError = state.result.throwable.message ?: "Unknown image error"
+                        },
+                        modifier = if (contentScale == ContentScale.FillWidth) Modifier.fillMaxWidth() else Modifier.fillMaxSize(),
+                    )
+
+                    if (isImageLoading) {
+                        CircularProgressIndicator(color = Color.White)
+                    } else if (imageLoadError != null && retryAttempt >= 2) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "Failed to load page: $imageLoadError",
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(onClick = {
+                                imageLoadError = null
+                                isImageLoading = true
+                                retryAttempt++
+                            }) {
+                                Text("Retry Page", color = Color.White)
+                            }
                         }
                     }
                 }
             }
         }
-
     }
 }
 

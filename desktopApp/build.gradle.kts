@@ -10,6 +10,7 @@ dependencies {
     implementation(project(":shared"))
 
     implementation(compose.desktop.currentOs)
+    implementation(libs.firebase.crashlytics.buildtools)
     implementation("org.jetbrains.compose.material3:material3:1.9.0")
     implementation(libs.kotlinx.coroutinesSwing)
 
@@ -47,7 +48,7 @@ compose.desktop {
                 TargetFormat.Rpm
             )
             packageName = "KotatsuDesktop"
-            packageVersion = "0.4.4"
+            packageVersion = "0.4.5"
 
             modules(
                 "java.base",
