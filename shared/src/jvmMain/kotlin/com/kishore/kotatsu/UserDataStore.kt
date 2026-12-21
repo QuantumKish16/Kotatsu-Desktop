@@ -239,6 +239,10 @@ data class AppSettings(
     val deletedFavoriteIds: Map<Long, Long> = emptyMap(),
     val deletedHistoryIds: Map<Long, Long> = emptyMap(),
     val deletedCategoryIds: Map<Long, Long> = emptyMap(),
+    val selectedPanelModel: String = "FAST_10MB",
+    val panelViewEnabled: Boolean = false,
+    val panelDirection: String = "RTL",
+
 
 )
 

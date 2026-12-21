@@ -1238,6 +1238,11 @@ fun KotatsuApp(
     }
     val downloadManager = remember { ChapterDownloadManager(preloadedService) }
 
+    val panelModelManager = remember {
+        PanelModelManager(File(System.getProperty("user.home"), ".kotatsu-desktop"))
+    }
+
+
     setSingletonImageLoaderFactory { context ->
         val cacheDir = File(System.getProperty("user.home"), ".kotatsu-desktop/image_cache").apply { mkdirs() }
         ImageLoader.Builder(context)
@@ -1332,7 +1337,7 @@ fun KotatsuApp(
                     updateScanStatusText = "Checked $checked / ${targets.size} • Found $totalNew new chapter(s)..."
                 }
 
-                onSettingsChanged(appSettings.copy(lastAutoUpdateCheckMillis = System.currentTimeMillis()))
+                onSettingsChanged(userStore.getSettings().copy(lastAutoUpdateCheckMillis = System.currentTimeMillis()))
                 refreshUserData()
 
                 val summary = if (totalNew > 0) {
@@ -1415,7 +1420,7 @@ fun KotatsuApp(
                 }
 
                 refreshUserData()
-                onSettingsChanged(appSettings.copy(lastAutoUpdateCheckMillis = System.currentTimeMillis()))
+                onSettingsChanged(userStore.getSettings().copy(lastAutoUpdateCheckMillis = System.currentTimeMillis()))
 
                 if (totalNewChapters > 0) {
                     val summary = if (updatedTitles.size == 1) {
@@ -1434,16 +1439,16 @@ fun KotatsuApp(
     }
 
     LaunchedEffect(Unit) {
-        delay(2000L.milliseconds) // Let History UI & cover thumbnails render first
-        userStore.runPeriodicBackupIfDue(appSettings) { updated ->
+        delay(2000L.milliseconds)
+        userStore.runPeriodicBackupIfDue(userStore.getSettings()) { updated ->
             onSettingsChanged(updated)
         }
         val now = System.currentTimeMillis()
-        if (now - appSettings.lastParserCheckMillis >= 24 * 3_600_000L) {
-            ParserAutoUpdater.checkAndDownloadParserUpdate(appSettings.installedParserVersion)
+        if (now - userStore.getSettings().lastParserCheckMillis >= 24 * 3_600_000L) {
+            ParserAutoUpdater.checkAndDownloadParserUpdate(userStore.getSettings().installedParserVersion)
                 .onSuccess { res ->
                     onSettingsChanged(
-                        appSettings.copy(
+                        userStore.getSettings().copy(   // read AFTER the network call finished
                             lastParserCheckMillis = now,
                             installedParserVersion = res.latestVersion
                         )
@@ -1452,7 +1457,6 @@ fun KotatsuApp(
                 }
         }
     }
-
     LaunchedEffect(
         appSettings.kotatsuSyncEnabled,
         appSettings.kotatsuSyncToken,
@@ -1461,15 +1465,14 @@ fun KotatsuApp(
         if (!appSettings.kotatsuSyncEnabled || appSettings.kotatsuSyncToken.isBlank()) return@LaunchedEffect
         val intervalMs = appSettings.kotatsuSyncIntervalHours.coerceAtLeast(1) * 3_600_000L
         while (true) {
+            val current = userStore.getSettings()
             val now = System.currentTimeMillis()
-            if (now - appSettings.lastKotatsuSyncMillis >= intervalMs) {
+            if (now - current.lastKotatsuSyncMillis >= intervalMs) {
                 KotatsuSyncClient.syncAll(
-                    appSettings = appSettings,
+                    appSettings = current,
                     userStore = userStore,
                     onSettingsUpdated = onSettingsChanged
-                ).onSuccess {
-                    refreshUserData()
-                }
+                ).onSuccess { refreshUserData() }
             }
             delay((15 * 60_000L).milliseconds)
         }
@@ -1520,7 +1523,8 @@ fun KotatsuApp(
                 onBack = {
                     initialReaderPage = 0
                     readerState = null
-                })
+                },
+                panelModelManager = panelModelManager,)
         }
 
         currentPair != null -> {
@@ -1847,7 +1851,8 @@ fun KotatsuApp(
                             externalUpdateStatus = updateScanStatusText,
                             onCheckUpdatesNow = { triggerManualUpdateScan() },
                             onSettingsChanged = onSettingsChanged,
-                            onDataRestoredOrCleared = { refreshUserData() }
+                            onDataRestoredOrCleared = { refreshUserData() },
+                            panelModelManager = panelModelManager,
                         )
 
 
@@ -2025,13 +2030,14 @@ fun SettingsScreen(
     userStore: UserDataStore,
     service: MangaService,
     downloadManager: ChapterDownloadManager,
+    panelModelManager: PanelModelManager, // <-- ADD THIS LINE
     isCheckingUpdates: Boolean = false,
     externalUpdateStatus: String? = null,
     onCheckUpdatesNow: () -> Unit = {},
     onSettingsChanged: (AppSettings) -> Unit,
     onDataRestoredOrCleared: () -> Unit
 )
- {
+{
     var activeSubScreen by remember { mutableStateOf<SettingsSubScreen?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
@@ -2453,6 +2459,83 @@ fun SettingsScreen(
                                     )
                                 }
                             }
+                            HorizontalDivider()
+                            Text("Panel-by-Panel Detection Models", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            val modelStatuses by panelModelManager.statuses.collectAsState()
+
+                            PanelModelVariant.entries.forEach { variant ->
+                                val status = modelStatuses[variant] ?: ModelDownloadStatus.NotInstalled
+                                val isActive = appSettings.selectedPanelModel == variant.id
+
+                                Surface(
+                                    tonalElevation = 2.dp,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "${variant.displayName} (${variant.sizeLabel})",
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                Text(
+                                                    text = variant.description,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.secondary
+                                                )
+                                            }
+                                            val latestSettings by rememberUpdatedState(appSettings)
+                                            when (status) {
+                                                is ModelDownloadStatus.NotInstalled, is ModelDownloadStatus.Error -> {
+                                                    Button(onClick = {
+                                                        settingsScope.launch {
+                                                            panelModelManager.downloadModel(variant)
+                                                            if (panelModelManager.isInstalled(variant)) {
+                                                                onSettingsChanged(latestSettings.copy(selectedPanelModel = variant.id))
+                                                            }
+                                                        }
+                                                    }) {
+                                                        Text("Download")
+                                                    }
+                                                }
+                                                is ModelDownloadStatus.Downloading -> {
+                                                    Text("${(status.progress * 100).toInt()}%", fontWeight = FontWeight.Bold)
+                                                }
+                                                is ModelDownloadStatus.Installed -> {
+                                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                        FilterChip(
+                                                            selected = isActive,
+                                                            onClick = { onSettingsChanged(appSettings.copy(selectedPanelModel = variant.id)) },
+                                                            label = { Text(if (isActive) "Active" else "Use") }
+                                                        )
+                                                        OutlinedButton(onClick = {
+                                                            settingsScope.launch {
+                                                                panelModelManager.deleteModel(variant)
+                                                                val remaining = panelModelManager.installedVariants().firstOrNull()
+                                                                if (isActive && remaining != null) {
+                                                                    onSettingsChanged(latestSettings.copy(selectedPanelModel = remaining.id))
+                                                                }
+                                                            }
+                                                        }) {
+                                                            Text("Delete", color = MaterialTheme.colorScheme.error)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (status is ModelDownloadStatus.Downloading) {
+                                            LinearProgressIndicator(progress = { status.progress }, modifier = Modifier.fillMaxWidth())
+                                        }
+                                    }
+                                }
+                            }
+
                             HorizontalDivider()
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -7174,7 +7257,7 @@ fun MangaPageImage(
                         contentScale = contentScale,
                         alignment = alignment,
                         colorFilter = colorFilter,
-                        filterQuality = if (use32BitColor) FilterQuality.High else FilterQuality.Low,
+                        filterQuality = if (use32BitColor || contentScale == ContentScale.Fit) FilterQuality.High else FilterQuality.Low,
                         onLoading = {
                             isImageLoading = true
                             imageLoadError = null
@@ -7664,13 +7747,15 @@ fun MangaReaderScreen(
     source: MangaParserSource,
     service: MangaService,
     downloadManager: ChapterDownloadManager,
+    panelModelManager: PanelModelManager, // <-- ADD THIS LINE
     onProgressUpdated: (MangaChapter, Int) -> Unit,
     userStore: UserDataStore,
     onSelectChapterIndex: (Int) -> Unit,
     onBack: () -> Unit,
     onSettingsChanged: (AppSettings) -> Unit,
     onOpenSettings: () -> Unit
-) {
+)
+ {
     val currentChapter = chapters.getOrNull(currentChapterIndex) ?: return
     // Detect whether this source's chapter list is ordered newest-first (Ch 100 -> Ch 1) or oldest-first (Ch 1 -> Ch 100)
     val isNewestFirst = remember(chapters) {
@@ -7716,13 +7801,13 @@ fun MangaReaderScreen(
         runCatching { ReaderBackgroundOption.valueOf(appSettings.readerBackgroundName) }
             .getOrDefault(ReaderBackgroundOption.DARK_GRAY)
     }
-    var fitMode by remember {
-        mutableStateOf(
-            runCatching { ReaderFitMode.valueOf(appSettings.readerFitModeName) }
-                .getOrDefault(ReaderFitMode.FIT_SCREEN)
-        )
-    }
-    val focusRequester = remember { FocusRequester() }
+     var fitMode by remember(appSettings.readerFitModeName) {
+         mutableStateOf(
+             runCatching { ReaderFitMode.valueOf(appSettings.readerFitModeName) }
+                 .getOrDefault(ReaderFitMode.FIT_SCREEN)
+         )
+     }
+     val focusRequester = remember { FocusRequester() }
     val platformContext = LocalPlatformContext.current
     val webtoonScrollState = rememberLazyListState()
     val webtoonCurrentIndex by remember {
@@ -7733,50 +7818,99 @@ fun MangaReaderScreen(
         derivedStateOf { horizontalStripState.firstVisibleItemIndex }
     }
 
+    val modelStatuses by panelModelManager.statuses.collectAsState()
+    var isPanelModeActive by remember { mutableStateOf(false) }
+    var showPanelModelDownloadDialog by remember { mutableStateOf(false) }
+
+     val panelCache = remember(currentChapter.id, appSettings.selectedPanelModel) {
+         mutableStateMapOf<Int, Pair<Float, List<NormalizedPanelRect>>>()
+     }
+     var activePanelIndex by remember(currentChapter.id) { mutableStateOf(0) }
+
+     val panelLoading = remember(currentChapter.id, appSettings.selectedPanelModel) { mutableStateMapOf<Int, Boolean>() }
+     val panelFailed = remember(currentChapter.id, appSettings.selectedPanelModel) { mutableStateMapOf<Int, String>() }
+     var panelRetryTick by remember { mutableStateOf(0) }
+     val panelResultCache = remember {
+         PanelResultCache(File(System.getProperty("user.home"), ".kotatsu-desktop"))
+     }
 
 
-    val pageStep = if (readerMode == ReaderMode.DOUBLE) 2 else 1
-    fun goNextPage() {
-        if (pages.isEmpty()) return
-        if (readerMode == ReaderMode.HORIZONTAL_STRIP) {
-            if (horizontalCurrentIndex < pages.lastIndex) {
-                scope.launch { horizontalStripState.animateScrollToItem(horizontalCurrentIndex + 1) }
-            } else if (nextChapterIndex in chapters.indices) {
-                onSelectChapterIndex(nextChapterIndex)
-            }
-            return
-        }
 
-        val next = currentPageIndex + pageStep
-        if (next <= pages.lastIndex) {
-            currentPageIndex = next
-        } else if (nextChapterIndex in chapters.indices) {
-            onSelectChapterIndex(nextChapterIndex)
-        }
-    }
+     val pageStep = if (readerMode == ReaderMode.DOUBLE) 2 else 1
 
-    fun goPrevPage() {
-        if (pages.isEmpty()) return
-        if (readerMode == ReaderMode.HORIZONTAL_STRIP) {
-            if (horizontalCurrentIndex > 0) {
-                scope.launch { horizontalStripState.animateScrollToItem(horizontalCurrentIndex - 1) }
-            } else if (prevChapterIndex in chapters.indices) {
-                onSelectChapterIndex(prevChapterIndex)
-            }
-            return
-        }
+     fun goNextPage() {
+         if (pages.isEmpty()) return
 
-        val prev = currentPageIndex - pageStep
-        if (prev >= 0) {
-            currentPageIndex = prev
-        } else if (currentPageIndex > 0) {
-            currentPageIndex = 0
-        } else if (prevChapterIndex in chapters.indices) {
-            onSelectChapterIndex(prevChapterIndex)
-        }
-    }
+         // 1. Panel-by-Panel forward step (Single Page mode)
+         if (isPanelModeActive && readerMode == ReaderMode.SINGLE) {
+             val currentPanels = panelCache[currentPageIndex]?.second.orEmpty()
+             if (activePanelIndex < currentPanels.lastIndex) {
+                 activePanelIndex++
+                 return
+             }
+             // Reached the final panel on this page -> reset to first panel of next page
+             activePanelIndex = 0
+         }
 
-    val activeAnchorIndex = when (readerMode) {
+         // 2. Standard page / chapter navigation
+         if (readerMode == ReaderMode.HORIZONTAL_STRIP) {
+             if (horizontalCurrentIndex < pages.lastIndex) {
+                 scope.launch { horizontalStripState.animateScrollToItem(horizontalCurrentIndex + 1) }
+             } else if (nextChapterIndex in chapters.indices) {
+                 onSelectChapterIndex(nextChapterIndex)
+             }
+             return
+         }
+
+         val next = currentPageIndex + pageStep
+         if (next <= pages.lastIndex) {
+             currentPageIndex = next
+         } else if (nextChapterIndex in chapters.indices) {
+             onSelectChapterIndex(nextChapterIndex)
+         }
+     }
+
+     fun goPrevPage() {
+         if (pages.isEmpty()) return
+
+         // 1. Panel-by-Panel backward step (Single Page mode)
+         if (isPanelModeActive && readerMode == ReaderMode.SINGLE) {
+             if (activePanelIndex > 0) {
+                 activePanelIndex--
+                 return
+             }
+             // At panel 0 -> jump to the last panel of the previous page (if cached)
+             val prevPageIdx = currentPageIndex - 1
+             if (prevPageIdx >= 0) {
+                 val prevPanels = panelCache[prevPageIdx]?.second.orEmpty()
+                 activePanelIndex = if (prevPanels.isNotEmpty()) prevPanels.lastIndex else 0
+                 currentPageIndex = prevPageIdx
+                 return
+             }
+         }
+
+         // 2. Standard page / chapter navigation
+         if (readerMode == ReaderMode.HORIZONTAL_STRIP) {
+             if (horizontalCurrentIndex > 0) {
+                 scope.launch { horizontalStripState.animateScrollToItem(horizontalCurrentIndex - 1) }
+             } else if (prevChapterIndex in chapters.indices) {
+                 onSelectChapterIndex(prevChapterIndex)
+             }
+             return
+         }
+
+         val prev = currentPageIndex - pageStep
+         if (prev >= 0) {
+             currentPageIndex = prev
+         } else if (currentPageIndex > 0) {
+             currentPageIndex = 0
+         } else if (prevChapterIndex in chapters.indices) {
+             onSelectChapterIndex(prevChapterIndex)
+         }
+     }
+
+
+     val activeAnchorIndex = when (readerMode) {
         ReaderMode.WEBTOON -> webtoonCurrentIndex
         ReaderMode.HORIZONTAL_STRIP -> horizontalCurrentIndex
         else -> currentPageIndex
@@ -7876,8 +8010,8 @@ fun MangaReaderScreen(
 
         val imageLoader = SingletonImageLoader.get(platformContext)
         val baseReferer = runCatching { service.getSourceBaseUrl(source) }.getOrDefault(manga.publicUrl)
-        val offscreenSize = if (appSettings.reduceOffscreenQuality || appSettings.dataSaverEnabled) {
-            Size(800, 1280)
+        val offscreenSize = if (appSettings.dataSaverEnabled) {
+            Size(1080, 1920)
         } else {
             Size.ORIGINAL
         }
@@ -7966,7 +8100,63 @@ fun MangaReaderScreen(
         runCatching { focusRequester.requestFocus() }
     }
 
-    Box(
+     LaunchedEffect(isPanelModeActive, readerMode, currentPageIndex, pages, appSettings.selectedPanelModel, appSettings.panelDirection, panelRetryTick)
+     {
+         if (!isPanelModeActive || readerMode != ReaderMode.SINGLE || pages.isEmpty()) return@LaunchedEffect
+
+         val variant = PanelModelVariant.entries.firstOrNull {
+             it.id == appSettings.selectedPanelModel && panelModelManager.isInstalled(it)
+         } ?: panelModelManager.installedVariants().firstOrNull() ?: return@LaunchedEffect
+         val panelsRightToLeft = when (appSettings.panelDirection) {
+             "RTL" -> true
+             "LTR" -> false
+             else -> isRightToLeft
+         }
+         for (targetIdx in currentPageIndex..currentPageIndex + 2) {
+             val targetPage = pages.getOrNull(targetIdx) ?: break
+             if (targetIdx in panelCache || panelFailed.containsKey(targetIdx)) continue
+
+             // Saved result from an earlier session? Use it, no model run needed.
+             val cacheKey = PanelResultCache.keyFor(variant, panelsRightToLeft, currentChapter.id, targetIdx, targetPage.url)
+             val saved = panelResultCache.get(cacheKey)
+             if (saved != null) {
+                 panelCache[targetIdx] = saved.first to saved.second.ifEmpty { listOf(OnnxPanelDetector.FULL_PAGE) }
+                 continue
+             }
+
+             panelLoading[targetIdx] = true
+             try {
+                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                     val resolved = service.resolvePageImageUrl(source, targetPage)
+                     val bytes: ByteArray = if (resolved.startsWith("file:", ignoreCase = true)) {
+                         File(java.net.URI(resolved)).readBytes()
+                     } else {
+                         val req = okhttp3.Request.Builder().url(resolved).header("Referer", manga.publicUrl).build()
+                         service.httpClient.newCall(req).execute().use { resp ->
+                             if (!resp.isSuccessful) error("HTTP ${resp.code}")
+                             resp.body?.bytes() ?: error("Empty response")
+                         }
+                     }
+                     val buffered = OnnxPanelDetector.decodeImage(bytes) ?: error("Could not decode page")
+                     val detected = OnnxPanelDetector.detectPanels(
+                         image = buffered, variant = variant,
+                         modelManager = panelModelManager, isRightToLeft = panelsRightToLeft
+                     )
+                     val aspect = (buffered.width.toFloat() / buffered.height.toFloat()).coerceAtLeast(0.1f)
+                     panelResultCache.put(cacheKey, aspect, detected)   // save for next time
+                     panelCache[targetIdx] = aspect to detected.ifEmpty { listOf(OnnxPanelDetector.FULL_PAGE) }
+                 }
+             } catch (e: kotlinx.coroutines.CancellationException) {
+                 throw e
+             } catch (e: Throwable) {
+                 System.err.println("[PanelDetector] page $targetIdx failed: $e")
+                 panelFailed[targetIdx] = e.message ?: "Detection failed"
+             } finally {
+                 panelLoading.remove(targetIdx)
+             }
+         }
+     }
+     Box(
         modifier = Modifier.fillMaxSize().background(bgOption.color).focusRequester(focusRequester).focusable()
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown) {
@@ -8174,6 +8364,7 @@ fun MangaReaderScreen(
                 }
             }
 
+
             readerMode == ReaderMode.HORIZONTAL_STRIP -> {
                 LazyRow(
                     state = horizontalStripState,
@@ -8202,7 +8393,39 @@ fun MangaReaderScreen(
                 }
             }
 
+
+
             readerMode == ReaderMode.SINGLE || readerMode == ReaderMode.DOUBLE -> {
+                val currentPageEntry = panelCache[currentPageIndex]
+                val currentPanels = currentPageEntry?.second.orEmpty()
+                val pageAspectRatio = currentPageEntry?.first ?: 0.7f
+                val activePanel = if (isPanelModeActive && readerMode == ReaderMode.SINGLE) {
+                    currentPanels.getOrNull(activePanelIndex)
+                } else null
+
+                val targetPanelScale = if (activePanel != null) {
+                    val fitByHeight = 0.90f / activePanel.height
+                    val fitByWidth = (0.90f * (1.75f / pageAspectRatio)) / activePanel.width
+                    minOf(fitByHeight, fitByWidth).coerceIn(1.2f, 4.5f)
+                } else {
+                    zoomScale
+                }
+                val animatedPanelScale by androidx.compose.animation.core.animateFloatAsState(
+                    targetValue = targetPanelScale,
+                    animationSpec = androidx.compose.animation.core.tween(durationMillis = 280),
+                    label = "PanelZoomScale"
+                )
+                val animatedPanelCenterX by androidx.compose.animation.core.animateFloatAsState(
+                    targetValue = activePanel?.centerX ?: 0.5f,
+                    animationSpec = androidx.compose.animation.core.tween(durationMillis = 280),
+                    label = "PanelCenterX"
+                )
+                val animatedPanelCenterY by androidx.compose.animation.core.animateFloatAsState(
+                    targetValue = activePanel?.centerY ?: 0.5f,
+                    animationSpec = androidx.compose.animation.core.tween(durationMillis = 280),
+                    label = "PanelCenterY"
+                )
+
                 val transitionStyle = remember(appSettings.pageTransitionStyle) {
                     runCatching { PageTransitionStyle.valueOf(appSettings.pageTransitionStyle) }
                         .getOrDefault(PageTransitionStyle.SLIDE)
@@ -8259,17 +8482,51 @@ fun MangaReaderScreen(
                                 refererUrl = manga.publicUrl,
                                 service = service,
                                 appSettings = appSettings,
-                                contentScale = fitMode.contentScale,
+                                contentScale = ContentScale.Fit,
                                 colorFilter = activeColorFilter,
                                 modifier = Modifier.fillMaxSize().graphicsLayer {
-                                    scaleX = zoomScale
-                                    scaleY = zoomScale
-                                    translationX = panOffset.x
-                                    translationY = panOffset.y
+                                    if (isPanelModeActive && activePanel != null && size.width > 0f && size.height > 0f) {
+                                        val boxAspect = size.width / size.height
+                                        val renderedW: Float
+                                        val renderedH: Float
+                                        if (pageAspectRatio < boxAspect) {
+                                            renderedH = size.height
+                                            renderedW = size.height * pageAspectRatio
+                                        } else {
+                                            renderedW = size.width
+                                            renderedH = size.width / pageAspectRatio
+                                        }
+
+                                        // Exact scale needed so the panel fills 90% of the limiting screen dimension
+                                        val panelPxW = activePanel.width * renderedW
+                                        val panelPxH = activePanel.height * renderedH
+                                        val exactFillScale = minOf(
+                                            (size.width * 0.90f) / panelPxW,
+                                            (size.height * 0.90f) / panelPxH
+                                        ).coerceIn(1.2f, 4.5f)
+
+                                        // Blend smoothly with animatedPanelScale so page/panel transitions stay fluid
+                                        val effectiveScale = if (targetPanelScale > 0f) {
+                                            animatedPanelScale * (exactFillScale / targetPanelScale)
+                                        } else {
+                                            exactFillScale
+                                        }
+
+                                        scaleX = effectiveScale
+                                        scaleY = effectiveScale
+                                        translationX = (0.5f - animatedPanelCenterX) * renderedW * effectiveScale
+                                        translationY = (0.5f - animatedPanelCenterY) * renderedH * effectiveScale
+                                    } else {
+                                        scaleX = zoomScale
+                                        scaleY = zoomScale
+                                        translationX = panOffset.x
+                                        translationY = panOffset.y
+                                    }
                                 }
                             )
                         }
-                    } else {
+                    }
+                    else {
                         val firstPage = pages.getOrNull(animatedPageIndex)
                         if (firstPage != null) {
                             val secondPage = pages.getOrNull(animatedPageIndex + 1)
@@ -8396,6 +8653,22 @@ fun MangaReaderScreen(
                         Text("Shift Spread", color = Color.White)
                     }
                 }
+                FilterChip(
+                    selected = isPanelModeActive,
+                    onClick = {
+                        hudInteractionTick++
+                        if (isPanelModeActive) {
+                            isPanelModeActive = false
+                        } else if (panelModelManager.installedVariants().isNotEmpty()) {
+                            panelFailed.clear()
+                            isPanelModeActive = true
+                        } else {
+                            showPanelModelDownloadDialog = true
+                        }
+                    },
+                    label = { Text(if (isPanelModeActive) "Panel View: ON" else "Panel View") }
+                )
+
                 OutlinedButton(
                     onClick = {
                         hudInteractionTick++
@@ -8437,6 +8710,21 @@ fun MangaReaderScreen(
                     color = Color.White,
                     style = MaterialTheme.typography.labelLarge
                 )
+                val currentPagePanels = panelCache[currentPageIndex]?.second.orEmpty()
+                if (isPanelModeActive && readerMode == ReaderMode.SINGLE && currentPagePanels.isNotEmpty()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = "Panel ${(activePanelIndex + 1).coerceIn(1, currentPagePanels.size)} / ${currentPagePanels.size}",
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
                 Slider(
                     value = activeAnchorIndex.toFloat(),
                     onValueChange = { newVal ->
@@ -8475,20 +8763,53 @@ fun MangaReaderScreen(
                 }
             }
         }
-        if (!showControls && appSettings.showCornerPageCounter && pages.isNotEmpty()) {
-            Surface(
-                color = Color(0x99161616),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
-            ) {
-                Text(
-                    text = "${activeAnchorIndex + 1} / ${pages.size}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color.White,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                )
-            }
-        }
+         AnimatedVisibility(
+             visible = isPanelModeActive && readerMode == ReaderMode.SINGLE &&
+                     pages.isNotEmpty() && panelCache[currentPageIndex] == null,
+             enter = fadeIn() + slideInVertically { -it },
+             exit = fadeOut() + slideOutVertically { -it },
+             modifier = Modifier.align(Alignment.TopCenter).padding(top = 72.dp)
+         ) {
+             Surface(color = Color(0xE6121212), shape = RoundedCornerShape(24.dp)) {
+                 Row(
+                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                     verticalAlignment = Alignment.CenterVertically,
+                     horizontalArrangement = Arrangement.spacedBy(10.dp)
+                 ) {
+                     val failure = panelFailed[currentPageIndex]
+                     if (failure == null) {
+                         CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                         Text("Detecting panels… you can keep reading", color = Color.White,
+                             style = MaterialTheme.typography.labelLarge)
+                     } else {
+                         Text("Couldn't detect panels on this page", color = Color.White,
+                             style = MaterialTheme.typography.labelLarge)
+                         TextButton(onClick = { panelFailed.remove(currentPageIndex); panelRetryTick++ }) {
+                             Text("Retry")
+                         }
+                     }
+                 }
+             }
+         }
+         if (!showControls && appSettings.showCornerPageCounter && pages.isNotEmpty()) {
+             val currentPagePanels = panelCache[currentPageIndex]?.second.orEmpty()
+             val panelSuffix = if (isPanelModeActive && readerMode == ReaderMode.SINGLE && currentPagePanels.isNotEmpty()) {
+                 " • Panel ${(activePanelIndex + 1).coerceIn(1, currentPagePanels.size)}/${currentPagePanels.size}"
+             } else ""
+
+             Surface(
+                 color = Color(0x99161616),
+                 shape = RoundedCornerShape(12.dp),
+                 modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
+             ) {
+                 Text(
+                     text = "${activeAnchorIndex + 1} / ${pages.size}$panelSuffix",
+                     style = MaterialTheme.typography.labelMedium,
+                     color = Color.White,
+                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                 )
+             }
+         }
 
         if (autoScrollEnabled && readerMode == ReaderMode.WEBTOON) {
             Surface(
@@ -8604,6 +8925,121 @@ fun MangaReaderScreen(
 
         }
 
+        if (showPanelModelDownloadDialog) {
+            var chosenVariant by remember {
+                mutableStateOf(
+                    runCatching { PanelModelVariant.valueOf(appSettings.selectedPanelModel) }
+                        .getOrDefault(PanelModelVariant.FAST_10MB)
+                )
+            }
+            val activeStatus = modelStatuses[chosenVariant] ?: ModelDownloadStatus.NotInstalled
+            val isDownloading = activeStatus is ModelDownloadStatus.Downloading
+
+            AlertDialog(
+                onDismissRequest = { if (!isDownloading) showPanelModelDownloadDialog = false },
+                title = { Text("Download Panel Detection AI", fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            "Choose an AI model to detect manga panels on your device. You can switch or delete models anytime in Settings → Reader.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        PanelModelVariant.entries.forEach { variant ->
+                            val status = modelStatuses[variant]
+                            val isSelected = chosenVariant == variant
+                            Card(
+                                onClick = { if (!isDownloading) chosenVariant = variant },
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceContainerHigh
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    RadioButton(
+                                        selected = isSelected,
+                                        onClick = { if (!isDownloading) chosenVariant = variant }
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${variant.displayName} (${variant.sizeLabel})",
+                                            fontWeight = FontWeight.Bold,
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                        Text(
+                                            text = variant.description,
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                        if (status is ModelDownloadStatus.Installed) {
+                                            Text(
+                                                text = "Already downloaded",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (activeStatus is ModelDownloadStatus.Downloading) {
+                            LinearProgressIndicator(
+                                progress = { activeStatus.progress },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text(
+                                text = "Downloading ${chosenVariant.displayName}: ${(activeStatus.progress * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        } else if (activeStatus is ModelDownloadStatus.Error) {
+                            Text(
+                                text = activeStatus.message,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        enabled = !isDownloading,
+                        onClick = {
+                            onSettingsChanged(appSettings.copy(selectedPanelModel = chosenVariant.id))
+                            if (panelModelManager.isInstalled(chosenVariant)) {
+                                isPanelModeActive = true
+                                showPanelModelDownloadDialog = false
+                            } else {
+                                scope.launch {
+                                    panelModelManager.downloadModel(chosenVariant)
+                                    if (panelModelManager.isInstalled(chosenVariant)) {
+                                        isPanelModeActive = true
+                                        showPanelModelDownloadDialog = false
+                                    }
+                                }
+                            }
+                        }
+                    ) {
+                        Text(
+                            if (panelModelManager.isInstalled(chosenVariant)) "Enable"
+                            else "Download (${chosenVariant.sizeLabel})"
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        enabled = !isDownloading,
+                        onClick = { showPanelModelDownloadDialog = false }
+                    ) {
+                        Text("Cancel")
+                    }
+                }
+            )
+        }
+
 
         if (showColorCorrectionDialog) {
             ColorCorrectionDialog(
@@ -8682,5 +9118,6 @@ fun MangaReaderScreen(
 
 
     }
+
 
 }
