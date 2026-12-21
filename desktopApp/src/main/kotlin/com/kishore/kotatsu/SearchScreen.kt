@@ -1,0 +1,477 @@
+package com.kishore.kotatsu
+
+import androidx.compose.ui.window.Tray
+import androidx.compose.ui.graphics.asComposeImageBitmap
+import org.koitharu.kotatsu.parsers.model.ContentRating
+import coil3.disk.DiskCache
+import coil3.memory.MemoryCache
+import okio.Path.Companion.toOkioPath
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.HorizontalScrollbar
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.VerticalScrollbar
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.foundation.window.WindowDraggableArea
+import androidx.compose.runtime.*
+import androidx.compose.ui.input.pointer.isPrimaryPressed
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material.icons.automirrored.rounded.*
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.ViewList
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.toPainter
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowPlacement
+import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberWindowState
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.compose.setSingletonImageLoaderFactory
+import coil3.network.NetworkHeaders
+import coil3.network.httpHeaders
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.ImageRequest
+import coil3.request.maxBitmapSize
+import coil3.size.Size
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.koitharu.kotatsu.parsers.DirectParsersAccess
+import org.koitharu.kotatsu.parsers.model.Manga
+import org.koitharu.kotatsu.parsers.model.MangaChapter
+import org.koitharu.kotatsu.parsers.model.MangaListFilterOptions
+import org.koitharu.kotatsu.parsers.model.MangaPage
+import org.koitharu.kotatsu.parsers.model.MangaParserSource
+import org.koitharu.kotatsu.parsers.model.MangaTag
+import org.koitharu.kotatsu.parsers.model.SortOrder
+import java.awt.FileDialog
+import java.awt.Frame
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
+import java.time.LocalDate
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.pow
+import kotlin.time.Duration.Companion.milliseconds
+
+
+@OptIn(DirectParsersAccess::class)
+@Composable
+fun MangaSearchScreen(
+    service: MangaService,
+    appSettings: AppSettings,
+    onSettingsChanged: (AppSettings) -> Unit,
+    searchQuery: String,
+    searchTriggerTick: Int,
+    lockedSource: MangaParserSource?,
+    onLockedSourceChanged: (MangaParserSource?) -> Unit,
+    onMangaClick: (Manga, MangaParserSource) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var selectedLanguage by remember(appSettings.defaultLanguage) { mutableStateOf(appSettings.defaultLanguage) }
+    val hideNsfw = appSettings.hideNsfw
+    var selectedSort by remember { mutableStateOf(SortOrder.POPULARITY) }
+    var selectedTags by remember { mutableStateOf<Set<MangaTag>>(emptySet()) }
+    var selectedTypeFilter by remember { mutableStateOf("ALL") } // ALL, MANGA, COMICS, MANHWA, MANHUA, NSFW
+    var selectedGenreName by remember { mutableStateOf<String?>(null) }
+    var filterOptions by remember { mutableStateOf<MangaListFilterOptions?>(null) }
+    val effectiveHideNsfw = if (selectedTypeFilter == "NSFW") {
+        false
+    } else hideNsfw
+    val availableSources = remember(selectedLanguage, effectiveHideNsfw, selectedTypeFilter, appSettings.enableAllSources, appSettings.disabledSourceNames) {
+        service.getFilteredSources(language = selectedLanguage, hideNsfw = effectiveHideNsfw)
+            .filter { src ->
+                val enabledOk = appSettings.enableAllSources || src.name !in appSettings.disabledSourceNames
+                val isNsfwSrc = src.contentType.name == "HENTAI"
+                val typeOk = when (selectedTypeFilter) {
+                    "ALL" -> true
+                    "NSFW" -> isNsfwSrc
+                    "MANGA" -> src.contentType.name == "MANGA"
+                    "COMICS" -> src.contentType.name == "COMICS"
+                    "MANHWA" -> src.locale.equals("ko", ignoreCase = true) ||
+                            src.title.contains("manhwa", ignoreCase = true) ||
+                            src.title.contains("webtoon", ignoreCase = true) ||
+                            src.title.contains("toon", ignoreCase = true)
+                    "MANHUA" -> src.locale.equals("zh", ignoreCase = true) ||
+                            src.title.contains("manhua", ignoreCase = true)
+                    else -> true
+                }
+                enabledOk && typeOk
+            }
+    }
+    var multiSourceResults by remember { mutableStateOf<Map<MangaParserSource, List<Manga>>>(emptyMap()) }
+    var viewedSource by remember { mutableStateOf(lockedSource) }
+    var statusText by remember { mutableStateOf("Ready to search") }
+    var isLoading by remember { mutableStateOf(false) }
+    var activeSearchJob by remember { mutableStateOf<Job?>(null) }
+    LaunchedEffect(viewedSource) {
+        selectedTags = emptySet()
+        val target = viewedSource
+        filterOptions = if (target != null) {
+            try {
+                service.getSourceFilterOptions(target)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            null
+        }
+    }
+    fun triggerGlobalSearch() {
+        activeSearchJob?.cancel()
+        activeSearchJob = scope.launch {
+            isLoading = true
+            multiSourceResults = emptyMap()
+            viewedSource = null
+            val targets = availableSources.take(appSettings.maxSearchSources)
+            statusText = "Searching ${targets.size} sources for \"$searchQuery\"..."
+            try {
+                service.searchAcrossSources(
+                    sourcesToSearch = targets, query = searchQuery, sortOrder = selectedSort, hideNsfw = effectiveHideNsfw
+                ).collect { hit ->
+                    val wasEmpty = multiSourceResults.isEmpty()
+                    multiSourceResults = multiSourceResults + (hit.source to hit.results)
+                    if (wasEmpty) {
+                        viewedSource = hit.source
+                    }
+                    statusText = "Found matches in ${multiSourceResults.size} source(s)..."
+                }
+                statusText = if (multiSourceResults.isEmpty()) {
+                    "No results found across ${targets.size} sources."
+                } else {
+                    "Done! Found results in ${multiSourceResults.size} source(s)."
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                statusText = "Search error: ${e.message}"
+            } finally {
+                isLoading = false
+            }
+        }
+    }
+
+    fun triggerSingleSourceSearch(
+        targetSource: MangaParserSource, tagsToUse: Set<MangaTag> = selectedTags, sortToUse: SortOrder = selectedSort
+    ) {
+        activeSearchJob?.cancel()
+        activeSearchJob = scope.launch {
+            isLoading = true
+            statusText = "Searching ${targetSource.title}..."
+            try {
+                val results = service.searchManga(
+                    source = targetSource,
+                    query = searchQuery,
+                    selectedTags = tagsToUse,
+                    sortOrder = sortToUse,
+                    hideNsfw = effectiveHideNsfw
+                )
+                multiSourceResults = mapOf(targetSource to results)
+                viewedSource = targetSource
+                statusText = "Found ${results.size} results on ${targetSource.title}"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                multiSourceResults = emptyMap()
+                statusText = "Error on ${targetSource.title}: ${e.message}"
+            } finally {
+                isLoading = false
+            }
+        }
+    }
+
+    fun executeSearch() {
+        if (lockedSource == null) {
+            triggerGlobalSearch()
+        } else {
+            triggerSingleSourceSearch(lockedSource)
+        }
+    }
+// Trigger search automatically whenever the user submits the top search bar
+    LaunchedEffect(searchTriggerTick) {
+        if (searchTriggerTick > 0) {
+            executeSearch()
+        }
+    }
+    val currentSource = viewedSource
+    val sourceTags = filterOptions?.availableTags?.toList().orEmpty()
+    val rawManga = if (currentSource != null) multiSourceResults[currentSource].orEmpty() else emptyList()
+    val displayedManga = remember(rawManga, selectedGenreName, sourceTags) {
+        val activeGenre = selectedGenreName
+        if (activeGenre.isNullOrBlank() || sourceTags.isNotEmpty()) {
+            rawManga
+        } else {
+            rawManga.filter { manga ->
+                manga.tags.any { it.title.equals(activeGenre, ignoreCase = true) }
+            }
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+// Filter & Source Bar (Search input lives in the top header!)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SourceSelectorDropdown(
+                sources = availableSources, lockedSource = lockedSource, onSourceSelected = { newSelection ->
+                    onLockedSourceChanged(newSelection)
+                    if (newSelection == null) {
+                        if (searchQuery.isNotBlank()) triggerGlobalSearch()
+                    } else {
+                        triggerSingleSourceSearch(targetSource = newSelection, tagsToUse = emptySet())
+                    }
+                })
+            Text("Lang:", style = MaterialTheme.typography.labelLarge)
+            listOf("en" to "EN", "all" to "ALL", "ja" to "JA", "ko" to "KO").forEach { (code, label) ->
+                FilterChip(selected = selectedLanguage == code, onClick = {
+                    selectedLanguage = code
+                    onSettingsChanged(appSettings.copy(defaultLanguage = code))
+                }, label = { Text(label) })
+            }
+            Spacer(modifier = Modifier.weight(1f))
+            listOf(SortOrder.POPULARITY to "Popular", SortOrder.UPDATED to "Latest").forEach { (order, label) ->
+                FilterChip(selected = selectedSort == order, onClick = {
+                    selectedSort = order
+                    executeSearch()
+                }, label = { Text(label) })
+            }
+        }
+        // Content Type Filter Bar: All, Manga, Comics, Manhwa, Manhua, NSFW
+        Spacer(modifier = Modifier.height(6.dp))
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            item {
+                Text("Type:", style = MaterialTheme.typography.labelLarge)
+            }
+            val typeChips = listOf(
+                "ALL" to "All",
+                "MANGA" to "Manga",
+                "COMICS" to "Comics",
+                "MANHWA" to "Manhwa",
+                "MANHUA" to "Manhua",
+                "NSFW" to "NSFW"
+            )
+            items(typeChips) { (key, label) ->
+                FilterChip(
+                    selected = selectedTypeFilter == key,
+                    onClick = {
+                        selectedTypeFilter = key
+                        if (searchQuery.isNotBlank() || lockedSource != null) {
+                            executeSearch()
+                        }
+                    },
+                    label = { Text(label) }
+                )
+            }
+        }
+        if (multiSourceResults.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            val sourcesListState = rememberLazyListState()
+            val entries = remember(multiSourceResults) { multiSourceResults.entries.toList() }
+            Column(modifier = Modifier.fillMaxWidth()) {
+                LazyRow(
+                    state = sourcesListState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalMouseWheelScroll(sourcesListState),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    item {
+                        Text(
+                            text = "Matched Sources (${multiSourceResults.size}):",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    items(entries) { (source, list) ->
+                        FilterChip(
+                            selected = source == viewedSource,
+                            onClick = { viewedSource = source },
+                            label = { Text("${source.title} (${list.size})") })
+                    }
+                }
+                HorizontalScrollbar(
+                    adapter = rememberScrollbarAdapter(sourcesListState),
+                    style = rememberVisibleScrollbarStyle(),
+                    interactionSource = remember { MutableInteractionSource() },
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                )
+            }
+        }
+        val globalGenreNames = remember(multiSourceResults) {
+            val discovered = multiSourceResults.values.flatten()
+                .flatMap { it.tags }
+                .map { it.title.trim() }
+                .filter { it.isNotBlank() }
+                .groupingBy { it }
+                .eachCount()
+                .entries
+                .sortedByDescending { it.value }
+                .map { it.key }
+            if (discovered.isNotEmpty()) discovered.take(25)
+            else listOf("Action", "Adventure", "Comedy", "Drama", "Fantasy", "Isekai", "Martial Arts", "Romance", "Sci-Fi", "Slice of Life")
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+        val genresListState = rememberLazyListState()
+        Column(modifier = Modifier.fillMaxWidth()) {
+            LazyRow(
+                state = genresListState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalMouseWheelScroll(genresListState),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                item {
+                    Text(
+                        text = if (sourceTags.isNotEmpty() && currentSource != null) "Genres (${currentSource.title}):" else "Genres:",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+                if (sourceTags.isNotEmpty() && currentSource != null) {
+                    items(sourceTags.take(30)) { tag ->
+                        val isSelected = tag in selectedTags
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                val updatedTags = if (isSelected) selectedTags - tag else selectedTags + tag
+                                selectedTags = updatedTags
+                                triggerSingleSourceSearch(targetSource = currentSource, tagsToUse = updatedTags)
+                            },
+                            label = { Text(tag.title) }
+                        )
+                    }
+                } else {
+                    items(globalGenreNames) { genre ->
+                        val isSelected = selectedGenreName.equals(genre, ignoreCase = true)
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = {
+                                selectedGenreName = if (isSelected) null else genre
+                            },
+                            label = { Text(genre) }
+                        )
+                    }
+                }
+            }
+            HorizontalScrollbar(
+                adapter = rememberScrollbarAdapter(genresListState),
+                style = rememberVisibleScrollbarStyle(),
+                interactionSource = remember { MutableInteractionSource() },
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(text = statusText, style = MaterialTheme.typography.bodySmall)
+        Spacer(modifier = Modifier.height(10.dp))
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(displayedManga) { manga ->
+                Card(
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        if (currentSource != null) {
+                            onMangaClick(manga, currentSource)
+                        }
+                    }) {
+                    Row(
+                        modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        MangaCoverImage(
+                            coverUrl = manga.coverUrl,
+                            refererUrl = manga.publicUrl,
+                            contentDescription = manga.title,
+                            modifier = Modifier.width(70.dp).height(100.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = manga.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            val authorText = if (manga.authors.isEmpty()) "Unknown" else manga.authors.joinToString()
+                            Text(
+                                text = "Author: $authorText", style = MaterialTheme.typography.bodySmall
+                            )
+                            if (manga.tags.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = manga.tags.take(4).joinToString(" • ") { it.title },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
