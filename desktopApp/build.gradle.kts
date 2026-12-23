@@ -10,7 +10,7 @@ dependencies {
     implementation(project(":shared"))
 
     implementation(compose.desktop.currentOs)
-    implementation(libs.firebase.crashlytics.buildtools)
+
     implementation("org.jetbrains.compose.material3:material3:1.9.0")
     implementation(libs.kotlinx.coroutinesSwing)
 
@@ -19,6 +19,19 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-compose:3.6.3")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.6.3")
     implementation("org.jetbrains.compose.material:material-icons-extended:1.7.3")
+
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:5.5.1")
+    implementation("org.jsoup:jsoup:1.24.1")
+    implementation("org.json:json:20260814")
+    implementation("com.microsoft.onnxruntime:onnxruntime:1.32.0")
+}
+
+configurations.matching { it.name.contains("proguard", ignoreCase = true) }.all {
+    resolutionStrategy {
+        force("org.jetbrains.kotlin:kotlin-metadata-jvm:2.4.0")
+    }
 }
 
 tasks.withType<Jar> {
@@ -33,10 +46,8 @@ compose.desktop {
         jvmArgs("-splash:\$APPDIR/resources/splash.png")
 
         buildTypes.release.proguard {
-            version.set("7.10.0")
             isEnabled.set(true)
-            optimize.set(true)
-            obfuscate.set(false) // Keep stack traces readable for bug reports
+            version.set("7.10.0")
             configurationFiles.from(project.file("proguard-rules.pro"))
         }
         nativeDistributions {

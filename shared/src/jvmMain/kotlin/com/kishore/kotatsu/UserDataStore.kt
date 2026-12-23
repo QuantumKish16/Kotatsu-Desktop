@@ -19,6 +19,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
 import java.util.zip.ZipInputStream
 
 
@@ -1183,6 +1184,7 @@ class UserDataStore {
         return kotlinx.serialization.json.buildJsonObject {
             put("categories", outCategories)
             put("favourites", outFavourites)
+            put("timestamp", System.currentTimeMillis())
         }
     }
 
@@ -1256,6 +1258,7 @@ class UserDataStore {
         }
         return kotlinx.serialization.json.buildJsonObject {
             put("history", outHistory)
+            put("timestamp", System.currentTimeMillis())
         }
     }
 
