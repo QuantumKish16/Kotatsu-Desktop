@@ -38,7 +38,7 @@ jobs:
       - name: Compare with current JitPack hash
         id: compare
         run: |
-          OLD=$(grep -hoP 'kotatsu-parsers-redo:master-\K[0-9a-f]{10}' \
+          OLD=$(grep -hoP 'kotatsu-parsers-redo:\K[0-9a-f]{10}' \
             shared/build.gradle.kts 2>/dev/null | head -n1 || true)
 
           [ -n "$OLD" ] || { echo "Could not find current parser hash"; exit 1; }
@@ -57,7 +57,7 @@ jobs:
         run: |
           OLD="${{ steps.compare.outputs.old }}"
           NEW="${{ steps.upstream.outputs.new }}"
-          sed -i "s/master-${OLD}-/master-${NEW}-/g" shared/build.gradle.kts
+          sed -i "s#kotatsu-parsers-redo:${OLD}#kotatsu-parsers-redo:${NEW}#g" shared/build.gradle.kts
 
       - name: Create or update Pull Request
         if: steps.compare.outputs.changed == 'true'
@@ -70,7 +70,7 @@ jobs:
             ### Upstream Parser Update
             Updates `kotatsu-parsers-redo` in `shared/build.gradle.kts` from `${{ steps.compare.outputs.old }}` to `${{ steps.upstream.outputs.new }}`.
 
-            * **Upstream Commit:** https://github.com{{ steps.upstream.outputs.new }}
+            * **Upstream Commit:** https://github.com/Kotatsu-Redo/kotatsu-parsers-redo/commit/${{ steps.upstream.outputs.new }}
             * **Note:** Merging this PR updates parsers on `master` without automatically publishing a new release.
           branch: chore/update-parsers
           delete-branch: true
