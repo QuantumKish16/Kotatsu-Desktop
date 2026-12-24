@@ -829,6 +829,9 @@ fun SettingsScreen(
 
                     // Custom ONNX import dialog states
                     var pendingImportFile by remember { mutableStateOf<File?>(null) }
+                    var isImportingCustomModel by remember { mutableStateOf(false) }
+                    var importErrorText by remember { mutableStateOf<String?>(null) }
+                    val latestSettings by rememberUpdatedState(appSettings)
                     var importModelName by remember { mutableStateOf("") }
                     var importModelArch by remember { mutableStateOf(PanelModelArchitecture.YOLO) }
                     var importFallbackSize by remember { mutableStateOf("640") }
@@ -939,6 +942,27 @@ fun SettingsScreen(
                                 subtitle = panelDirLabel,
                                 onClick = { showPanelDirDialog = true }
                             )
+                            var panelCacheTick by remember { mutableStateOf(0) }
+                            val panelCacheStats = remember(panelCacheTick) {
+                                val cacheDir = File(File(System.getProperty("user.home"), ".kotatsu-desktop"), "panel_cache")
+                                val files = cacheDir.listFiles()?.filter { it.isFile }.orEmpty()
+                                val bytes = files.sumOf { it.length() }
+                                val mb = String.format("%.2f MB", bytes / (1024.0 * 1024.0))
+                                "${files.size} cached pages ($mb)"
+                            }
+
+                            PreferenceClickRow(
+                                icon = Icons.Rounded.CleaningServices,
+                                title = "Clear AI panel detection cache",
+                                subtitle = "$panelCacheStats • Tap to re-detect panels fresh",
+                                onClick = {
+                                    val appRoot = File(System.getProperty("user.home"), ".kotatsu-desktop")
+                                    PanelResultCache(appRoot).clear()
+                                    panelCacheTick++
+                                    statusMessage = "AI panel detection cache cleared!"
+                                }
+                            )
+
 
                             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
@@ -1101,7 +1125,7 @@ fun SettingsScreen(
                                                 .fillMaxWidth()
                                                 .clip(RoundedCornerShape(8.dp))
                                                 .clickable(enabled = isInstalled) {
-                                                    onSettingsChanged(appSettings.copy(selectedPanelModel = variant.id))
+                                                    onSettingsChanged(appSettings.copy(selectedPanelModel = variant.id,panelViewEnabled = true))
                                                     showPanelModelDialog = false
                                                 }
                                                 .padding(vertical = 6.dp, horizontal = 4.dp),
@@ -1113,7 +1137,7 @@ fun SettingsScreen(
                                                 enabled = isInstalled,
                                                 onClick = {
                                                     if (isInstalled) {
-                                                        onSettingsChanged(appSettings.copy(selectedPanelModel = variant.id))
+                                                        onSettingsChanged(appSettings.copy(selectedPanelModel = variant.id,panelViewEnabled = true))
                                                         showPanelModelDialog = false
                                                     }
                                                 }
@@ -1142,7 +1166,7 @@ fun SettingsScreen(
                                                         settingsScope.launch {
                                                             panelModelManager.downloadModel(variant)
                                                             if (panelModelManager.isInstalled(variant)) {
-                                                                onSettingsChanged(latestSettings.copy(selectedPanelModel = variant.id))
+                                                                onSettingsChanged(latestSettings.copy(selectedPanelModel = variant.id, panelViewEnabled = true))
                                                             }
                                                         }
                                                     }) {
@@ -1181,7 +1205,7 @@ fun SettingsScreen(
                                                 .fillMaxWidth()
                                                 .clip(RoundedCornerShape(8.dp))
                                                 .clickable {
-                                                    onSettingsChanged(appSettings.copy(selectedPanelModel = custom.id))
+                                                    onSettingsChanged(appSettings.copy(selectedPanelModel = custom.id, panelViewEnabled = true))
                                                     showPanelModelDialog = false
                                                 }
                                                 .padding(vertical = 6.dp, horizontal = 4.dp),
@@ -1238,18 +1262,22 @@ fun SettingsScreen(
                                             .clip(RoundedCornerShape(8.dp))
                                             .clickable {
                                                 val dialog = FileDialog(null as Frame?, "Select Custom ONNX Panel Model", FileDialog.LOAD).apply {
-                                                    file = "*.onnx"
+                                                    filenameFilter = java.io.FilenameFilter { _, name ->
+                                                        name.endsWith(".onnx", ignoreCase = true)
+                                                    }
                                                     isVisible = true
                                                 }
-                                                val selected = if (dialog.file != null && dialog.directory != null) {
-                                                    File(dialog.directory, dialog.file)
-                                                } else null
+                                                val chosenFile = dialog.files?.firstOrNull()
+                                                    ?: if (dialog.file != null && dialog.directory != null) {
+                                                        File(dialog.directory, dialog.file)
+                                                    } else null
 
-                                                if (selected != null) {
+                                                if (chosenFile != null) {
                                                     showPanelModelDialog = false
-                                                    pendingImportFile = selected
-                                                    importModelName = selected.nameWithoutExtension
-                                                    importModelArch = if (selected.name.contains("detr", ignoreCase = true)) {
+                                                    importErrorText = null
+                                                    pendingImportFile = chosenFile
+                                                    importModelName = chosenFile.nameWithoutExtension
+                                                    importModelArch = if (chosenFile.name.contains("detr", ignoreCase = true)) {
                                                         PanelModelArchitecture.DETR
                                                     } else {
                                                         PanelModelArchitecture.YOLO
@@ -1269,6 +1297,7 @@ fun SettingsScreen(
                                             fontWeight = FontWeight.SemiBold
                                         )
                                     }
+
                                 }
                             },
                             confirmButton = {},
@@ -1281,13 +1310,19 @@ fun SettingsScreen(
                     // Pop-up Dialog for Configuring Imported .onnx File
                     pendingImportFile?.let { fileToImport ->
                         AlertDialog(
-                            onDismissRequest = { pendingImportFile = null },
+                            onDismissRequest = { if (!isImportingCustomModel) pendingImportFile = null },
                             title = { Text("Import Custom ONNX Model", style = MaterialTheme.typography.headlineSmall) },
                             text = {
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Text(
+                                        text = "File: ${fileToImport.name} (${String.format("%.1f MB", fileToImport.length() / (1024.0 * 1024.0))})",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
                                     OutlinedTextField(
                                         value = importModelName,
                                         onValueChange = { importModelName = it },
+                                        enabled = !isImportingCustomModel,
                                         label = { Text("Model Name") },
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth()
@@ -1298,7 +1333,7 @@ fun SettingsScreen(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clip(RoundedCornerShape(8.dp))
-                                                .clickable {
+                                                .clickable(enabled = !isImportingCustomModel) {
                                                     importModelArch = arch
                                                     importFallbackSize = if (arch == PanelModelArchitecture.DETR) "576" else "640"
                                                 }
@@ -1308,6 +1343,7 @@ fun SettingsScreen(
                                         ) {
                                             RadioButton(
                                                 selected = importModelArch == arch,
+                                                enabled = !isImportingCustomModel,
                                                 onClick = {
                                                     importModelArch = arch
                                                     importFallbackSize = if (arch == PanelModelArchitecture.DETR) "576" else "640"
@@ -1319,40 +1355,72 @@ fun SettingsScreen(
                                     OutlinedTextField(
                                         value = importFallbackSize,
                                         onValueChange = { importFallbackSize = it.filter(Char::isDigit) },
+                                        enabled = !isImportingCustomModel,
                                         label = { Text("Fallback Input Size (px)") },
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth()
                                     )
+                                    if (isImportingCustomModel) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                            Text(
+                                                "Validating ONNX graph & copying model...",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                    importErrorText?.let { err ->
+                                        Text(
+                                            text = err,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
                                 }
                             },
                             confirmButton = {
-                                Button(onClick = {
-                                    val fallbackPx = importFallbackSize.toIntOrNull()?.coerceIn(128, 2048) ?: 640
-                                    settingsScope.launch {
-                                        panelModelManager.importCustomModel(
-                                            sourceFile = fileToImport,
-                                            displayName = importModelName,
-                                            architecture = importModelArch,
-                                            fallbackInputSize = fallbackPx
-                                        ).onSuccess { imported ->
-                                            onSettingsChanged(
-                                                appSettings.copy(
-                                                    customPanelModels = appSettings.customPanelModels + imported,
-                                                    selectedPanelModel = imported.id
+                                Button(
+                                    enabled = !isImportingCustomModel && importModelName.isNotBlank(),
+                                    onClick = {
+                                        val fallbackPx = importFallbackSize.toIntOrNull()?.coerceIn(128, 2048) ?: 640
+                                        isImportingCustomModel = true
+                                        importErrorText = null
+                                        settingsScope.launch {
+                                            panelModelManager.importCustomModel(
+                                                sourceFile = fileToImport,
+                                                displayName = importModelName,
+                                                architecture = importModelArch,
+                                                fallbackInputSize = fallbackPx
+                                            ).onSuccess { imported ->
+                                                val freshSettings = userStore.getSettings()
+                                                val updated = freshSettings.copy(
+                                                    customPanelModels = freshSettings.customPanelModels + imported,
+                                                    selectedPanelModel = imported.id,
+                                                    panelViewEnabled = true
                                                 )
-                                            )
-                                            statusMessage = "Imported custom model: ${imported.displayName}"
-                                        }.onFailure { err ->
-                                            statusMessage = "Model import failed: ${err.message}"
+                                                onSettingsChanged(updated)
+                                                statusMessage = "Imported & activated: ${imported.displayName}"
+                                                isImportingCustomModel = false
+                                                pendingImportFile = null
+                                            }.onFailure { err ->
+                                                isImportingCustomModel = false
+                                                importErrorText = err.message ?: "Failed to import ONNX model."
+                                            }
                                         }
-                                        pendingImportFile = null
                                     }
-                                }) {
-                                    Text("Import")
+                                ) {
+                                    Text(if (isImportingCustomModel) "Importing..." else "Import")
                                 }
                             },
                             dismissButton = {
-                                TextButton(onClick = { pendingImportFile = null }) { Text("Cancel") }
+                                TextButton(
+                                    enabled = !isImportingCustomModel,
+                                    onClick = { pendingImportFile = null }
+                                ) { Text("Cancel") }
                             }
                         )
                     }
