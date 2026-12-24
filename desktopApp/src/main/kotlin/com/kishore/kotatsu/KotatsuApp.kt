@@ -140,26 +140,6 @@ fun KotatsuApp(
     }
 
 
-    setSingletonImageLoaderFactory { context ->
-        val cacheDir = File(System.getProperty("user.home"), ".kotatsu-desktop/image_cache").apply { mkdirs() }
-        ImageLoader.Builder(context)
-            .maxBitmapSize(Size.ORIGINAL)
-            .components {
-                add(OkHttpNetworkFetcherFactory(callFactory = { preloadedService.httpClient }))
-            }
-            .memoryCache {
-                MemoryCache.Builder()
-                    .maxSizePercent(context, 0.25) // Uses 25% of desktop RAM so sprinting never evicts pages!
-                    .build()
-            }
-            .diskCache {
-                DiskCache.Builder()
-                    .directory(cacheDir.toOkioPath())
-                    .maxSizeBytes(512L * 1024L * 1024L) // 512 MB persistent disk cache
-                    .build()
-            }
-            .build()
-    }
 
     // History is now the default first page
     var activeTab by remember { mutableStateOf(AppTab.HISTORY) }
@@ -687,9 +667,9 @@ fun KotatsuApp(
                         AppTab.HISTORY -> ReadingHistoryScreen(
                             history = historyList,
                             isCompactGrid = appSettings.compactGrid,
+                            appSettings = appSettings,
                             userStore = userStore,
                             service = preloadedService,
-
                             downloadManager = downloadManager,
                             onDataChanged = { refreshUserData() },
                             onOpenEntry = { entry ->
@@ -707,6 +687,7 @@ fun KotatsuApp(
                             items = favoritesList,
                             isCompactGrid = appSettings.compactGrid,
                             service = preloadedService,
+                            appSettings = appSettings,
                             userStore = userStore,
                             downloadManager = downloadManager,
                             isCheckingUpdates = isScanningUpdates,
@@ -743,6 +724,7 @@ fun KotatsuApp(
                             appSettings = appSettings,
                             userStore = userStore,
                             service = preloadedService,
+
                             downloadManager = downloadManager,
                             isCheckingUpdates = isScanningUpdates,
                             externalUpdateStatus = updateScanStatusText,

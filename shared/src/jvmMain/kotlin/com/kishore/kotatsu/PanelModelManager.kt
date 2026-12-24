@@ -1,9 +1,5 @@
 package com.kishore.kotatsu
 
-import ai.onnxruntime.OrtEnvironment
-import ai.onnxruntime.OrtException
-import ai.onnxruntime.OrtSession
-import ai.onnxruntime.TensorInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -55,6 +51,38 @@ enum class PanelModelVariant(
     )
 }
 
+enum class PanelModelArchitecture(val label: String) {
+    YOLO("YOLO (YOLOv8 / v11 / v26)"),
+    DETR("RF-DETR / DETR")
+}
+
+data class PanelModelSpec(
+    val id: String,
+    val displayName: String,
+    val fileName: String,
+    val architecture: PanelModelArchitecture,
+    val fallbackInputSize: Int,
+    val isCustom: Boolean
+)
+
+fun PanelModelVariant.toSpec(): PanelModelSpec = PanelModelSpec(
+    id = id,
+    displayName = displayName,
+    fileName = fileName,
+    architecture = if (this == PanelModelVariant.FAST_10MB) PanelModelArchitecture.YOLO else PanelModelArchitecture.DETR,
+    fallbackInputSize = inputSize,
+    isCustom = false
+)
+
+fun CustomPanelModel.toSpec(): PanelModelSpec = PanelModelSpec(
+    id = id,
+    displayName = displayName,
+    fileName = "custom/$fileName",
+    architecture = runCatching { PanelModelArchitecture.valueOf(architecture) }.getOrDefault(PanelModelArchitecture.YOLO),
+    fallbackInputSize = fallbackInputSize,
+    isCustom = true
+)
+
 sealed interface ModelDownloadStatus {
     data object NotInstalled : ModelDownloadStatus
     data class Downloading(val progress: Float) : ModelDownloadStatus
@@ -70,14 +98,12 @@ class PanelModelManager(appDataDir: File) {
     }
 
     private val modelsDir = File(appDataDir, "models").apply { mkdirs() }
+    private val customModelsDir = File(modelsDir, "custom").apply { mkdirs() }
     private val mutex = Mutex()
     private val downloading = mutableSetOf<PanelModelVariant>()
 
-    private var activeVariant: PanelModelVariant? = null
-    private var session: OrtSession? = null
-
-    // OrtEnvironment is a process-wide singleton; never closed on purpose.
-    private val environment: OrtEnvironment by lazy { OrtEnvironment.getEnvironment() }
+    private fun fileFor(spec: PanelModelSpec) = File(modelsDir, spec.fileName)
+    private fun fileFor(variant: PanelModelVariant) = File(modelsDir, variant.fileName)
 
     init {
         // Remove leftovers from interrupted downloads.
@@ -86,8 +112,6 @@ class PanelModelManager(appDataDir: File) {
 
     private val _statuses = MutableStateFlow(scanDiskStatuses())
     val statuses = _statuses.asStateFlow()
-
-    private fun fileFor(variant: PanelModelVariant) = File(modelsDir, variant.fileName)
 
     private fun scanDiskStatuses(): Map<PanelModelVariant, ModelDownloadStatus> =
         PanelModelVariant.entries.associateWith { variant -> diskStatus(variant) }
@@ -99,16 +123,34 @@ class PanelModelManager(appDataDir: File) {
             ModelDownloadStatus.NotInstalled
         }
 
-    fun isInstalled(variant: PanelModelVariant): Boolean {
-        val file = fileFor(variant)
+    fun isInstalled(spec: PanelModelSpec): Boolean {
+        val file = fileFor(spec)
         return file.exists() && file.length() >= MIN_VALID_BYTES
+    }
+
+    fun isInstalled(variant: PanelModelVariant): Boolean = isInstalled(variant.toSpec())
+
+    fun modelFileIfInstalled(spec: PanelModelSpec): File? =
+        fileFor(spec).takeIf { isInstalled(spec) }
+
+    fun resolveActiveSpec(selectedId: String, customModels: List<CustomPanelModel>): PanelModelSpec? {
+        val allSpecs = PanelModelVariant.entries.map { it.toSpec() } + customModels.map { it.toSpec() }
+        return allSpecs.firstOrNull { it.id == selectedId && isInstalled(it) }
+            ?: allSpecs.firstOrNull { isInstalled(it) }
     }
 
     fun installedVariants(): List<PanelModelVariant> =
         PanelModelVariant.entries.filter { isInstalled(it) }
 
+    /**
+     * Serializes engine inference against model deletion/replacement so native memory-mapped
+     * files are never closed mid-inference.
+     */
+    suspend fun <T> withEngineLock(block: () -> T): T = withContext(Dispatchers.IO) {
+        mutex.withLock { block() }
+    }
+
     suspend fun downloadModel(variant: PanelModelVariant) = withContext(Dispatchers.IO) {
-        // Atomic "already downloading" guard.
         synchronized(downloading) {
             if (!downloading.add(variant)) return@withContext
         }
@@ -121,8 +163,20 @@ class PanelModelManager(appDataDir: File) {
             updateStatus(variant, ModelDownloadStatus.Downloading(0f))
             if (tempFile.exists()) tempFile.delete()
 
+            // 1. Ensure the ONNX Runtime engine JAR is downloaded on demand first (0%..30% of progress)
+            val needsRuntime = !OnnxRuntimeLoader.isInstalled()
+            val engine = OnnxRuntimeLoader.getOrInstallEngine { rtProgress ->
+                if (needsRuntime) {
+                    updateStatus(variant, ModelDownloadStatus.Downloading((rtProgress * 0.30f).coerceIn(0f, 0.30f)))
+                }
+            }.getOrThrow()
+
+            val progressOffset = if (needsRuntime) 0.30f else 0f
+            val progressScale = 1f - progressOffset
+
+            // 2. Download the .onnx model weights
             connection = (URI(variant.downloadUrl).toURL().openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true // Hugging Face redirects to a CDN
+                instanceFollowRedirects = true
                 connectTimeout = 15_000
                 readTimeout = 60_000
                 setRequestProperty("User-Agent", "KotatsuDesktop/0.2")
@@ -131,7 +185,7 @@ class PanelModelManager(appDataDir: File) {
             val code = connection.responseCode
             if (code !in 200..299) throw IOException("Server returned HTTP $code")
 
-            val expected = connection.contentLengthLong // -1 when unknown
+            val expected = connection.contentLengthLong
             var downloaded = 0L
             var lastPercent = -1
 
@@ -146,11 +200,12 @@ class PanelModelManager(appDataDir: File) {
                         downloaded += read
                         if (expected > 0) {
                             val percent = (downloaded * 100 / expected).toInt()
-                            if (percent != lastPercent) { // throttle UI updates to 1% steps
+                            if (percent != lastPercent) {
                                 lastPercent = percent
+                                val modelFrac = (downloaded.toFloat() / expected).coerceIn(0f, 1f)
                                 updateStatus(
                                     variant,
-                                    ModelDownloadStatus.Downloading((downloaded.toFloat() / expected).coerceIn(0f, 1f))
+                                    ModelDownloadStatus.Downloading(progressOffset + modelFrac * progressScale)
                                 )
                             }
                         }
@@ -165,16 +220,12 @@ class PanelModelManager(appDataDir: File) {
                 throw IOException("Downloaded file is too small to be a model ($downloaded bytes)")
             }
 
-            // Make sure ONNX Runtime can actually open it before declaring it installed.
-            verifyModel(variant, tempFile)
+            // 3. Validate model via the isolated ONNX engine before declaring it installed
+            engine.inspectAndValidateModel(tempFile, variant.inputSize)
 
             mutex.withLock {
-                // On Windows a loaded model is memory-mapped and cannot be replaced.
-                if (activeVariant == variant) {
-                    session?.close()
-                    session = null
-                    activeVariant = null
-                }
+                // Close active native session so Windows releases file locks before replacing
+                engine.closeSession()
                 try {
                     Files.move(
                         tempFile.toPath(), targetFile.toPath(),
@@ -199,79 +250,10 @@ class PanelModelManager(appDataDir: File) {
         }
     }
 
-    /**
-     * Runs [block] with a ready ONNX session while holding the manager lock, so the
-     * session can never be closed (model switch / delete) while inference is running.
-     * Returns null when the model is not installed or could not be loaded.
-     */
-    suspend fun <T> withSession(
-        variant: PanelModelVariant,
-        block: (OrtEnvironment, OrtSession) -> T
-    ): T? = withContext(Dispatchers.IO) {
-        mutex.withLock {
-            if (!isInstalled(variant)) return@withContext null
-            val s = loadSessionLocked(variant) ?: return@withContext null
-            block(environment, s)
-        }
-    }
-
-    /** Must be called with [mutex] held. */
-    private fun loadSessionLocked(variant: PanelModelVariant): OrtSession? {
-        val existing = session
-        if (existing != null && activeVariant == variant) return existing
-
-        // Close previous model session before loading the newly selected one
-        session?.close()
-        session = null
-        activeVariant = null
-
-        return try {
-            val opts = OrtSession.SessionOptions().apply {
-                setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceAtMost(4))
-            }
-            val created = opts.use { environment.createSession(fileFor(variant).absolutePath, it) }
-            logModelIo(variant, created)
-            session = created
-            activeVariant = variant
-            created
-        } catch (t: Throwable) {
-            panelLog("Failed to load ${variant.id}: $t")
-            // A model ONNX Runtime rejects is corrupt/unsupported: delete it so the user can re-download.
-            if (t is OrtException) fileFor(variant).delete()
-            updateStatus(variant, ModelDownloadStatus.Error("Model failed to load: ${t.message}"))
-            null
-        }
-    }
-
-    private fun verifyModel(variant: PanelModelVariant, file: File) {
-        try {
-            OrtSession.SessionOptions().use { opts ->
-                environment.createSession(file.absolutePath, opts).use { s -> logModelIo(variant, s) }
-            }
-        } catch (e: OrtException) {
-            throw IOException("Downloaded model is invalid: ${e.message}", e)
-        }
-    }
-
-    private fun logModelIo(variant: PanelModelVariant, s: OrtSession) {
-        runCatching {
-            val inputs = s.inputInfo.entries.joinToString { (name, info) ->
-                "$name=${(info.info as? TensorInfo)?.shape?.toList()}"
-            }
-            val outputs = s.outputInfo.entries.joinToString { (name, info) ->
-                "$name=${(info.info as? TensorInfo)?.shape?.toList()}"
-            }
-            panelLog("${variant.id} loaded. inputs: [$inputs] outputs: [$outputs]")
-        }
-    }
-
     suspend fun deleteModel(variant: PanelModelVariant) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            // Release native memory-mapped file lock if this model is currently loaded
-            if (activeVariant == variant) {
-                session?.close()
-                session = null
-                activeVariant = null
+            if (OnnxRuntimeLoader.isInstalled()) {
+                OnnxRuntimeLoader.getOrInstallEngine().getOrNull()?.closeSession()
             }
             File(modelsDir, "${variant.fileName}.tmp").delete()
             fileFor(variant).delete()
@@ -282,13 +264,57 @@ class PanelModelManager(appDataDir: File) {
     /** Call on app exit to release native resources. */
     suspend fun close() = withContext(Dispatchers.IO) {
         mutex.withLock {
-            runCatching { session?.close() }
-            session = null
-            activeVariant = null
+            if (OnnxRuntimeLoader.isInstalled()) {
+                OnnxRuntimeLoader.getOrInstallEngine().getOrNull()?.closeSession()
+            }
         }
     }
 
     private fun updateStatus(variant: PanelModelVariant, status: ModelDownloadStatus) {
         _statuses.update { it + (variant to status) }
+    }
+
+    /**
+     * Ensures ONNX Runtime is installed, validates [sourceFile] with ONNX Runtime,
+     * auto-detects its static input resolution, copies it into ~/.kotatsu-desktop/models/custom/,
+     * and returns the saved [CustomPanelModel].
+     */
+    suspend fun importCustomModel(
+        sourceFile: File,
+        displayName: String,
+        architecture: PanelModelArchitecture,
+        fallbackInputSize: Int = 640
+    ): Result<CustomPanelModel> = withContext(Dispatchers.IO) {
+        runCatching {
+            require(sourceFile.exists() && sourceFile.isFile) { "Selected file does not exist." }
+            require(sourceFile.length() >= MIN_VALID_BYTES) { "File is too small to be a valid ONNX model." }
+
+            val engine = OnnxRuntimeLoader.getOrInstallEngine().getOrThrow()
+            val detectedSize = engine.inspectAndValidateModel(sourceFile, fallbackInputSize)
+            panelLog("Verified custom model '$displayName': resolved input size=${detectedSize}px")
+
+            val id = "CUSTOM_${System.currentTimeMillis()}"
+            val safeFileName = "${id}.onnx"
+            val destFile = File(customModelsDir, safeFileName)
+
+            Files.copy(sourceFile.toPath(), destFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+
+            CustomPanelModel(
+                id = id,
+                displayName = displayName.trim().ifBlank { sourceFile.nameWithoutExtension },
+                fileName = safeFileName,
+                architecture = architecture.name,
+                fallbackInputSize = detectedSize
+            )
+        }
+    }
+
+    suspend fun deleteCustomModel(model: CustomPanelModel) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (OnnxRuntimeLoader.isInstalled()) {
+                OnnxRuntimeLoader.getOrInstallEngine().getOrNull()?.closeSession()
+            }
+            File(customModelsDir, model.fileName).delete()
+        }
     }
 }

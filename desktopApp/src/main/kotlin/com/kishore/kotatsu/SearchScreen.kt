@@ -126,6 +126,7 @@ fun MangaSearchScreen(
 ) {
     val scope = rememberCoroutineScope()
     var selectedLanguage by remember(appSettings.defaultLanguage) { mutableStateOf(appSettings.defaultLanguage) }
+
     val hideNsfw = appSettings.hideNsfw
     var selectedSort by remember { mutableStateOf(SortOrder.POPULARITY) }
     var selectedTags by remember { mutableStateOf<Set<MangaTag>>(emptySet()) }
@@ -136,31 +137,64 @@ fun MangaSearchScreen(
         false
     } else hideNsfw
     val availableSources = remember(selectedLanguage, effectiveHideNsfw, selectedTypeFilter, appSettings.enableAllSources, appSettings.disabledSourceNames) {
-        service.getFilteredSources(language = selectedLanguage, hideNsfw = effectiveHideNsfw)
-            .filter { src ->
-                val enabledOk = appSettings.enableAllSources || src.name !in appSettings.disabledSourceNames
-                val isNsfwSrc = src.contentType.name == "HENTAI"
-                val typeOk = when (selectedTypeFilter) {
-                    "ALL" -> true
-                    "NSFW" -> isNsfwSrc
-                    "MANGA" -> src.contentType.name == "MANGA"
-                    "COMICS" -> src.contentType.name == "COMICS"
-                    "MANHWA" -> src.locale.equals("ko", ignoreCase = true) ||
-                            src.title.contains("manhwa", ignoreCase = true) ||
-                            src.title.contains("webtoon", ignoreCase = true) ||
-                            src.title.contains("toon", ignoreCase = true)
-                    "MANHUA" -> src.locale.equals("zh", ignoreCase = true) ||
-                            src.title.contains("manhua", ignoreCase = true)
-                    else -> true
-                }
-                enabledOk && typeOk
+        val base = if (selectedLanguage == "multi") {
+            service.getFilteredSources(language = "all", hideNsfw = effectiveHideNsfw)
+                .filter { it.locale.isBlank() }
+        } else {
+            service.getFilteredSources(language = selectedLanguage, hideNsfw = effectiveHideNsfw)
+        }
+        base.filter { src ->
+            val enabledOk = appSettings.enableAllSources || src.name !in appSettings.disabledSourceNames
+            val isNsfwSrc = src.contentType.name == "HENTAI"
+            val typeOk = when (selectedTypeFilter) {
+                "ALL" -> true
+                "NSFW" -> isNsfwSrc
+                "MANGA" -> src.contentType.name == "MANGA"
+                "COMICS" -> src.contentType.name == "COMICS"
+                "MANHWA" -> src.locale.equals("ko", ignoreCase = true) ||
+                        src.title.contains("manhwa", ignoreCase = true) ||
+                        src.title.contains("webtoon", ignoreCase = true) ||
+                        src.title.contains("toon", ignoreCase = true)
+                "MANHUA" -> src.locale.equals("zh", ignoreCase = true) ||
+                        src.title.contains("manhua", ignoreCase = true)
+                else -> true
             }
+            enabledOk && typeOk
+        }
     }
     var multiSourceResults by remember { mutableStateOf<Map<MangaParserSource, List<Manga>>>(emptyMap()) }
     var viewedSource by remember { mutableStateOf(lockedSource) }
     var statusText by remember { mutableStateOf("Ready to search") }
     var isLoading by remember { mutableStateOf(false) }
     var activeSearchJob by remember { mutableStateOf<Job?>(null) }
+    var showSearchLangDialog by remember { mutableStateOf(false) }
+
+    val dynamicLanguageOptions = remember(appSettings.enableAllSources, appSettings.disabledSourceNames, effectiveHideNsfw) {
+        val activeSources = MangaParserSource.entries.filter { src ->
+            val enabledOk = appSettings.enableAllSources || src.name !in appSettings.disabledSourceNames
+            val nsfwOk = !effectiveHideNsfw || src.contentType.name != "HENTAI"
+            enabledOk && nsfwOk
+        }
+        val countsByCode = activeSources
+            .groupingBy { it.locale.trim().lowercase().ifBlank { "multi" } }
+            .eachCount()
+
+        val sortedEntries = countsByCode.entries
+            .map { (code, count) ->
+                val readableName = when (code) {
+                    "multi" -> "Multi-language"
+                    else -> java.util.Locale.forLanguageTag(code)
+                        .getDisplayLanguage(java.util.Locale.ENGLISH)
+                        .replaceFirstChar { it.uppercase() }
+                        .ifBlank { code.uppercase() }
+                }
+                code to "$readableName (${code.uppercase()}) • $count"
+            }
+            .sortedBy { it.second }
+
+        listOf("all" to "All Languages (${activeSources.size})") + sortedEntries
+    }
+
     LaunchedEffect(viewedSource) {
         selectedTags = emptySet()
         val target = viewedSource
@@ -282,13 +316,24 @@ fun MangaSearchScreen(
                         triggerSingleSourceSearch(targetSource = newSelection, tagsToUse = emptySet())
                     }
                 })
-            Text("Lang:", style = MaterialTheme.typography.labelLarge)
-            listOf("en" to "EN", "all" to "ALL", "ja" to "JA", "ko" to "KO").forEach { (code, label) ->
-                FilterChip(selected = selectedLanguage == code, onClick = {
-                    selectedLanguage = code
-                    onSettingsChanged(appSettings.copy(defaultLanguage = code))
-                }, label = { Text(label) })
+            val selectedLangShortLabel = remember(selectedLanguage) {
+                if (selectedLanguage == "all") "All Languages"
+                else if (selectedLanguage == "multi") "Multi-language"
+                else {
+                    val name = java.util.Locale.forLanguageTag(selectedLanguage)
+                        .getDisplayLanguage(java.util.Locale.ENGLISH)
+                        .replaceFirstChar { it.uppercase() }
+                    if (name.isNotBlank()) "$name (${selectedLanguage.uppercase()})" else selectedLanguage.uppercase()
+                }
             }
+            FilterChip(
+                selected = selectedLanguage != "all",
+                onClick = { showSearchLangDialog = true },
+                leadingIcon = {
+                    Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(18.dp))
+                },
+                label = { Text("Lang: $selectedLangShortLabel") }
+            )
             Spacer(modifier = Modifier.weight(1f))
             listOf(SortOrder.POPULARITY to "Popular", SortOrder.UPDATED to "Latest").forEach { (order, label) ->
                 FilterChip(selected = selectedSort == order, onClick = {
@@ -430,7 +475,15 @@ fun MangaSearchScreen(
         Spacer(modifier = Modifier.height(8.dp))
         Text(text = statusText, style = MaterialTheme.typography.bodySmall)
         Spacer(modifier = Modifier.height(10.dp))
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val searchListState = rememberLazyListState()
+
+        LazyColumn(
+            state = searchListState,
+            modifier = Modifier
+                .fillMaxSize()
+                .smoothScroll(searchListState,appSettings),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             items(displayedManga) { manga ->
                 Card(
                     modifier = Modifier.fillMaxWidth().clickable {
@@ -474,4 +527,56 @@ fun MangaSearchScreen(
             }
         }
     }
+    if (showSearchLangDialog) {
+        AlertDialog(
+            onDismissRequest = { showSearchLangDialog = false },
+            title = { Text("Search Source Language", style = MaterialTheme.typography.headlineSmall) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    dynamicLanguageOptions.forEach { (code, label) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    selectedLanguage = code
+                                    onSettingsChanged(appSettings.copy(defaultLanguage = code))
+                                    showSearchLangDialog = false
+                                    if (searchQuery.isNotBlank() || lockedSource != null) {
+                                        executeSearch()
+                                    }
+                                }
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            RadioButton(
+                                selected = selectedLanguage == code,
+                                onClick = {
+                                    selectedLanguage = code
+                                    onSettingsChanged(appSettings.copy(defaultLanguage = code))
+                                    showSearchLangDialog = false
+                                    if (searchQuery.isNotBlank() || lockedSource != null) {
+                                        executeSearch()
+                                    }
+                                }
+                            )
+                            Text(text = label, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showSearchLangDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
 }

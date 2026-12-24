@@ -25,13 +25,18 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:5.5.1")
     implementation("org.jsoup:jsoup:1.24.1")
     implementation("org.json:json:20260814")
-    implementation("com.microsoft.onnxruntime:onnxruntime:1.32.0")
+    compileOnly("com.microsoft.onnxruntime:onnxruntime:1.32.0")
+
 }
 
 configurations.matching { it.name.contains("proguard", ignoreCase = true) }.all {
     resolutionStrategy {
         force("org.jetbrains.kotlin:kotlin-metadata-jvm:2.4.0")
     }
+}
+
+configurations.matching { it.name.endsWith("RuntimeClasspath", ignoreCase = true) }.all {
+    exclude(group = "com.microsoft.onnxruntime", module = "onnxruntime")
 }
 
 tasks.withType<Jar> {

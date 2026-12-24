@@ -177,6 +177,27 @@ fun main(args: Array<String>) = application {
                 applyNetworkSettings(loadedSettings)
             }
             preloadedService = loadedService
+            // Initialize Coil ImageLoader ONCE at startup instead of on every recomposition
+            SingletonImageLoader.setSafe { context ->
+                val cacheDir = File(System.getProperty("user.home"), ".kotatsu-desktop/image_cache").apply { mkdirs() }
+                ImageLoader.Builder(context)
+                    .maxBitmapSize(Size.ORIGINAL)
+                    .components {
+                        add(OkHttpNetworkFetcherFactory(callFactory = { loadedService.httpClient }))
+                    }
+                    .memoryCache {
+                        MemoryCache.Builder()
+                            .maxSizePercent(context, 0.25)
+                            .build()
+                    }
+                    .diskCache {
+                        DiskCache.Builder()
+                            .directory(cacheDir.toOkioPath())
+                            .maxSizeBytes(512L * 1024L * 1024L)
+                            .build()
+                    }
+                    .build()
+            }
         }
         delay(250L.milliseconds) // Brief smooth transition so the splash doesn't flash abruptly
     }

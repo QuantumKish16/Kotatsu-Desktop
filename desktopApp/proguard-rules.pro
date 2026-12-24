@@ -2,7 +2,11 @@
 -dontnote **
 -ignorewarnings
 -dontobfuscate
+-dontoptimize
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,Exceptions
+-dontwarn ai.onnxruntime.**
+-keep class com.kishore.kotatsu.OnnxRuntimeEngineImpl { *; }
+-keep class com.kishore.kotatsu.OnnxRuntimeEngineImpl$* { *; }
 
 # 1. Keep App Entry Point (main.kt compiles to MainKt)
 -keep public class com.kishore.kotatsu.MainKt {
@@ -13,6 +17,9 @@
 -keep class androidx.compose.runtime.** { *; }
 -keep class org.jetbrains.skiko.** { *; }
 -keep class com.jetbrains.skiko.** { *; }
+-keepclassmembers class * {
+    @androidx.compose.runtime.Composable <methods>;
+}
 
 # 3. Keep Kotlin Metadata & Coroutines
 -keep class kotlin.Metadata { *; }
@@ -34,3 +41,17 @@
 -keep class * implements org.koitharu.kotatsu.parsers.MangaParser { *; }
 -keep class org.koitharu.kotatsu.parsers.site.** { *; }
 -keep class org.koitharu.kotatsu.parsers.model.** { *; }
+
+# 6. Prevent ProGuard from breaking Okio, OkHttp, and Coil bytecode in release builds
+-keep class okio.** { *; }
+-keep interface okio.** { *; }
+-keep class okhttp3.** { *; }
+-keep interface okhttp3.** { *; }
+-keep class coil3.** { *; }
+-keep interface coil3.** { *; }
+
+# Keep synthetic *Kt classes used by Okio / OkHttp / Coil top-level functions
+-keep class okio.*Kt { *; }
+-keep class okio.*Kt$* { *; }
+-keep class okhttp3.*Kt { *; }
+-keep class coil3.**Kt { *; }

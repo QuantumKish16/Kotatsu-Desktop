@@ -275,3 +275,52 @@ fun Modifier.horizontalMouseWheelScroll(
         }
     }
 }
+
+@OptIn(ExperimentalComposeUiApi::class)
+fun Modifier.smoothScroll(
+    state: androidx.compose.foundation.gestures.ScrollableState,
+    appSettings: AppSettings
+): Modifier {
+    if (!appSettings.smoothScrollEnabled) return this
+
+    val stepPx = appSettings.smoothScrollStepPx.coerceIn(50f, 320f)
+    val stiffness = appSettings.smoothScrollStiffness.coerceIn(100f, 700f)
+
+    return composed {
+        val scope = rememberCoroutineScope()
+        val animatedOffset = remember { androidx.compose.animation.core.Animatable(0f) }
+
+        LaunchedEffect(state.isScrollInProgress) {
+            if (!state.isScrollInProgress && animatedOffset.isRunning) {
+                animatedOffset.stop()
+            }
+        }
+
+        this.onPointerEvent(
+            eventType = PointerEventType.Scroll,
+            pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial
+        ) { event ->
+            val deltaY = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
+            if (deltaY != 0f) {
+                event.changes.forEach { it.consume() }
+                scope.launch {
+                    val startValue = animatedOffset.value
+                    val targetValue = startValue + (deltaY * stepPx)
+                    var lastApplied = startValue
+
+                    animatedOffset.animateTo(
+                        targetValue = targetValue,
+                        animationSpec = androidx.compose.animation.core.spring(
+                            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
+                            stiffness = stiffness
+                        )
+                    ) {
+                        val delta = value - lastApplied
+                        lastApplied = value
+                        state.dispatchRawDelta(delta)
+                    }
+                }
+            }
+        }
+    }
+}

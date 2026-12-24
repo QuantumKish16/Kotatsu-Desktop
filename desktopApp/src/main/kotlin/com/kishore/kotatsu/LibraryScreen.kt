@@ -121,6 +121,7 @@ fun SavedLibraryScreen(
     isCompactGrid: Boolean = false,
     service: MangaService,
     userStore: UserDataStore,
+    appSettings: AppSettings = AppSettings(),
     downloadManager: ChapterDownloadManager,
     isCheckingUpdates: Boolean = false,
     updateStatusText: String? = null,
@@ -226,14 +227,19 @@ fun SavedLibraryScreen(
         }
 
 
+        val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+        val listState = rememberLazyListState()
+
         if (items.isEmpty()) {
             Text(emptyMessage, style = MaterialTheme.typography.bodyMedium)
         } else if (isCompactGrid) {
             LazyVerticalGrid(
+                state = gridState,
+                modifier = Modifier.fillMaxSize().smoothScroll(gridState, appSettings),
                 columns = GridCells.Adaptive(minSize = 150.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+            ){
                 items(filteredItems, key = { it.id }) { saved ->
                     val cached = remember(saved.id, cacheRefreshTick) { userStore.getCachedDetails(saved.id) }
                     val newCount = maxOf(saved.newChaptersCount, cached?.newChaptersCount ?: 0)
@@ -353,7 +359,11 @@ fun SavedLibraryScreen(
                 }
             }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize().smoothScroll(listState, appSettings),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 items(filteredItems, key = { it.id }) { saved ->
                     val cached = remember(saved.id, cacheRefreshTick) { userStore.getCachedDetails(saved.id) }
                     val newCount = maxOf(saved.newChaptersCount, cached?.newChaptersCount ?: 0)

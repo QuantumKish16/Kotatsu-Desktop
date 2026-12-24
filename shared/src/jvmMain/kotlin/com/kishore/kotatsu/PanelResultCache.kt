@@ -26,12 +26,12 @@ class PanelResultCache(appDataDir: File) {
         private val prunedOnce = AtomicBoolean(false)
 
         fun keyFor(
-            variant: PanelModelVariant,
+            modelId: String,
             isRightToLeft: Boolean,
             chapterId: Any?,
             pageIndex: Int,
             pageUrl: String
-        ): String = "v$CACHE_VERSION|${variant.id}|rtl=$isRightToLeft|$chapterId|$pageIndex|$pageUrl"
+        ): String = "v$CACHE_VERSION|$modelId|rtl=$isRightToLeft|$chapterId|$pageIndex|$pageUrl"
     }
 
     private val dir = File(appDataDir, "panel_cache").apply { mkdirs() }

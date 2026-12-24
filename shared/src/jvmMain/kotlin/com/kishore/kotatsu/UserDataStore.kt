@@ -243,7 +243,10 @@ data class AppSettings(
     val selectedPanelModel: String = "FAST_10MB",
     val panelViewEnabled: Boolean = false,
     val panelDirection: String = "RTL",
-
+    val customPanelModels: List<CustomPanelModel> = emptyList(),
+    val smoothScrollEnabled: Boolean = true,
+    val smoothScrollStepPx: Float = 155f,      // Fastness: 60f (Slow) .. 280f (Ultra Fast)
+    val smoothScrollStiffness: Float = 240f,   // Smoothness: 120f (Very Soft Glide) .. 550f (Snappy)
 
 )
 
@@ -301,6 +304,18 @@ data class UpdateFeedItem(
     val latestChapterTitle: String = "",
     val foundAt: Long = System.currentTimeMillis()
 )
+
+@kotlinx.serialization.Serializable
+data class CustomPanelModel(
+    val id: String,
+    val displayName: String,
+    val fileName: String,
+    val architecture: String,
+    val fallbackInputSize: Int = 640
+)
+
+
+enum class ModelArchitecture { YOLO, DETR }
 
 
 class UserDataStore {

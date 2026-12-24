@@ -1,5 +1,6 @@
 package com.kishore.kotatsu
 
+
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -146,7 +147,7 @@ fun resolveColorScheme(mode: AppThemeMode, settings: AppSettings = AppSettings()
 private class Snowflake(
     val xRatio: Float,
     var yNorm: Float,
-    val size: Float,
+    val scale: Float,
     val speedPerSec: Float,
     val driftPhase: Float,
     val driftAmp: Float,
@@ -155,6 +156,62 @@ private class Snowflake(
     var angle: Float,
     val hasBranches: Boolean
 )
+
+private fun createSnowflakeSprite(color: Color, hasBranches: Boolean, sizePx: Int = 32): androidx.compose.ui.graphics.ImageBitmap {
+    val bitmap = androidx.compose.ui.graphics.ImageBitmap(sizePx, sizePx)
+    val canvas = androidx.compose.ui.graphics.Canvas(bitmap)
+    val drawScope = androidx.compose.ui.graphics.drawscope.CanvasDrawScope()
+    val density = androidx.compose.ui.unit.Density(1f)
+    val dim = androidx.compose.ui.geometry.Size(sizePx.toFloat(), sizePx.toFloat())
+
+    drawScope.draw(
+        density = density,
+        layoutDirection = androidx.compose.ui.unit.LayoutDirection.Ltr,
+        canvas = canvas,
+        size = dim
+    ) {
+        val cx = sizePx / 2f
+        val cy = sizePx / 2f
+        val center = Offset(cx, cy)
+        val r = sizePx * 0.42f
+        val strokeW = if (hasBranches) 1.7f else 1.5f
+
+        for (arm in 0 until 6) {
+            val rad = Math.toRadians(arm * 60.0)
+            val dx = kotlin.math.cos(rad).toFloat()
+            val dy = sin(rad).toFloat()
+            val tip = Offset(cx + dx * r, cy + dy * r)
+
+            drawLine(
+                color = color,
+                start = center,
+                end = tip,
+                strokeWidth = strokeW,
+                cap = StrokeCap.Round
+            )
+
+            if (hasBranches) {
+                val branchStart = Offset(cx + dx * (r * 0.56f), cy + dy * (r * 0.56f))
+                val branchLen = r * 0.34f
+                for (side in listOf(-42.0, 42.0)) {
+                    val bRad = Math.toRadians(arm * 60.0 + side)
+                    val bEnd = Offset(
+                        branchStart.x + kotlin.math.cos(bRad).toFloat() * branchLen,
+                        branchStart.y + sin(bRad).toFloat() * branchLen
+                    )
+                    drawLine(
+                        color = color,
+                        start = branchStart,
+                        end = bEnd,
+                        strokeWidth = strokeW * 0.85f,
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+        }
+    }
+    return bitmap
+}
 
 @Composable
 fun ChristmasSnowOverlay(modifier: Modifier = Modifier) {
@@ -165,7 +222,7 @@ fun ChristmasSnowOverlay(modifier: Modifier = Modifier) {
             Snowflake(
                 xRatio = rng.nextFloat(),
                 yNorm = rng.nextFloat(),
-                size = if (hasBranches) 4.2f + rng.nextFloat() * 1.6f else 2.8f + rng.nextFloat() * 1.4f,
+                scale = if (hasBranches) 0.36f + rng.nextFloat() * 0.14f else 0.24f + rng.nextFloat() * 0.12f,
                 speedPerSec = 0.045f + rng.nextFloat() * 0.045f,
                 driftPhase = rng.nextFloat() * 6.283f,
                 driftAmp = 10f + rng.nextFloat() * 10f,
@@ -177,13 +234,20 @@ fun ChristmasSnowOverlay(modifier: Modifier = Modifier) {
         }
     }
 
-    var frameTick by remember { mutableStateOf(0L) }
+    val isLightBg = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    val baseSnowColor = if (isLightBg) Color(0xFF6A9ED4) else Color.White
+
+    // Pre-render sprites ONCE per theme background color
+    val branchedSprite = remember(baseSnowColor) { createSnowflakeSprite(baseSnowColor, hasBranches = true) }
+    val simpleSprite = remember(baseSnowColor) { createSnowflakeSprite(baseSnowColor, hasBranches = false) }
+
+    val frameTickState = remember { mutableStateOf(0L) }
 
     LaunchedEffect(Unit) {
         var lastNanos = withFrameNanos { it }
         while (true) {
+            kotlinx.coroutines.delay(16L) // Cap at ~60 FPS so high-refresh displays don't starve input events
             val nowNanos = withFrameNanos { it }
-            // Clamp dt to 50ms so switching windows/tabs never causes a jump
             val dt = ((nowNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
             lastNanos = nowNanos
 
@@ -194,64 +258,41 @@ fun ChristmasSnowOverlay(modifier: Modifier = Modifier) {
                 }
                 flake.angle = (flake.angle + flake.spinDegPerSec * dt) % 360f
             }
-            frameTick = nowNanos
+            frameTickState.value = nowNanos
         }
     }
 
-    val isLightBg = MaterialTheme.colorScheme.background.luminance() > 0.5f
-    val baseSnowColor = if (isLightBg) Color(0xFF6A9ED4) else Color.White
-
     Canvas(modifier = modifier.fillMaxSize()) {
-        // Read frameTick so Canvas redraws smoothly every frame
-        if (frameTick == 0L || size.width <= 0f || size.height <= 0f) return@Canvas
+        // Read state ONLY inside DrawScope so the composable itself never recomposes
+        if (frameTickState.value == 0L || size.width <= 0f || size.height <= 0f) return@Canvas
 
         for (flake in flakes) {
+            val sprite = if (flake.hasBranches) branchedSprite else simpleSprite
             val xDrift = sin((flake.yNorm * 6.283f) + flake.driftPhase) * flake.driftAmp
             val cx = (flake.xRatio * size.width + xDrift).coerceIn(0f, size.width)
             val cy = flake.yNorm * size.height
             val center = Offset(cx, cy)
-            val color = baseSnowColor.copy(alpha = if (isLightBg) (flake.alpha * 1.35f).coerceAtMost(0.75f) else flake.alpha)
-            val strokeW = (flake.size * 0.16f).coerceAtLeast(1.0f)
+            val alpha = if (isLightBg) (flake.alpha * 1.35f).coerceAtMost(0.75f) else flake.alpha
+
+            val drawW = (sprite.width * flake.scale).toInt().coerceAtLeast(1)
+            val drawH = (sprite.height * flake.scale).toInt().coerceAtLeast(1)
 
             rotate(degrees = flake.angle, pivot = center) {
-                val r = flake.size
-                for (arm in 0 until 6) {
-                    val rad = Math.toRadians(arm * 60.0)
-                    val dx = kotlin.math.cos(rad).toFloat()
-                    val dy = sin(rad).toFloat()
-                    val tip = Offset(cx + dx * r, cy + dy * r)
-
-                    drawLine(
-                        color = color,
-                        start = center,
-                        end = tip,
-                        strokeWidth = strokeW,
-                        cap = StrokeCap.Round
-                    )
-
-                    if (flake.hasBranches) {
-                        val branchStart = Offset(cx + dx * (r * 0.56f), cy + dy * (r * 0.56f))
-                        val branchLen = r * 0.34f
-                        for (side in listOf(-42.0, 42.0)) {
-                            val bRad = Math.toRadians(arm * 60.0 + side)
-                            val bEnd = Offset(
-                                branchStart.x + kotlin.math.cos(bRad).toFloat() * branchLen,
-                                branchStart.y + sin(bRad).toFloat() * branchLen
-                            )
-                            drawLine(
-                                color = color,
-                                start = branchStart,
-                                end = bEnd,
-                                strokeWidth = strokeW * 0.85f,
-                                cap = StrokeCap.Round
-                            )
-                        }
-                    }
-                }
+                drawImage(
+                    image = sprite,
+                    dstOffset = androidx.compose.ui.unit.IntOffset(
+                        (cx - drawW / 2f).toInt(),
+                        (cy - drawH / 2f).toInt()
+                    ),
+                    dstSize = androidx.compose.ui.unit.IntSize(drawW, drawH),
+                    alpha = alpha
+                )
             }
+
         }
     }
 }
+
 
 @Composable
 fun SantaHatBadge(modifier: Modifier = Modifier) {

@@ -524,12 +524,16 @@ fun MangaDetailsScreen(
                 listState.scrollToItem((targetListIndex - 1).coerceAtLeast(0))
             }
         }
+
         Box(modifier = Modifier.fillMaxSize()) {
+            val detailsListState = rememberLazyListState()
             LazyColumn(
-                state = listState,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxSize().padding(end = 12.dp)
-            ) {
+                state = detailsListState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .smoothScroll(detailsListState,appSettings),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ){
                 items(displayedChapters, key = { it.second.id }) { (originalIndex, chapter) ->
                     val isRead = chapter.id in readIds
                     val isNewChapter = previousChapterIds.isNotEmpty() &&

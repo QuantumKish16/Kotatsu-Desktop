@@ -118,12 +118,14 @@ fun ReadingHistoryScreen(
     history: List<ReadingHistoryEntry>,
     isCompactGrid: Boolean = false,
     userStore: UserDataStore,
+    appSettings: AppSettings = AppSettings(),
     service: MangaService,
     downloadManager: ChapterDownloadManager,
     onDataChanged: () -> Unit,
     onOpenEntry: (ReadingHistoryEntry) -> Unit,
     showSnowCap: Boolean = false,
 ) {
+    val historyListState = rememberLazyListState()
     val groupedHistory = remember(history) {
         history.groupBy { formatHistoryDateHeader(it.updatedAt) }
     }
@@ -142,7 +144,11 @@ fun ReadingHistoryScreen(
                     style = MaterialTheme.typography.bodyMedium
                 )
             } else {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                LazyColumn(
+                    state = historyListState,
+                    modifier = Modifier.fillMaxSize().smoothScroll(historyListState, appSettings),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     groupedHistory.forEach { (dateHeader, entriesForDate) ->
                         item(key = "header_$dateHeader") {
                             Text(
@@ -155,181 +161,88 @@ fun ReadingHistoryScreen(
                         }
 
                         if (isCompactGrid) {
-                            item(key = "grid_$dateHeader") {
-                                val rows = entriesForDate.chunked(gridColumns)
-                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    rows.forEach { rowItems ->
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                        ) {
-                                            rowItems.forEach { entry ->
-                                                val cachedChapters = userStore.getCachedDetails(entry.manga.id)?.chapters.orEmpty()
-                                                val (_, effectiveRead, progress) = remember(cachedChapters, entry) {
-                                                    val pairs = cachedChapters.map { it.id to extractChapterNumber(it.number, it.title) }
-                                                    computeSeriesProgress(
-                                                        chaptersIdAndNum = pairs,
-                                                        explicitReadIds = entry.readChapterIds,
-                                                        lastChapterId = entry.lastChapterId
-                                                    )
-                                                }
+                            val rows = entriesForDate.chunked(gridColumns)
+                            items(
+                                items = rows,
+                                key = { row -> "grid_${dateHeader}_${row.first().manga.id}" }
+                            ) { rowItems ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    rowItems.forEach { entry ->
+                                        val cachedChapters = remember(entry.manga.id, entry.updatedAt) {
+                                            userStore.getCachedDetails(entry.manga.id)?.chapters.orEmpty()
+                                        }
+                                        val newCount = remember(entry.manga.id, entry.updatedAt) {
+                                            userStore.getNewChaptersCount(entry.manga.id)
+                                        }
+                                        val (_, _, progress) = remember(cachedChapters, entry) {
+                                            val pairs = cachedChapters.map { it.id to extractChapterNumber(it.number, it.title) }
+                                            computeSeriesProgress(
+                                                chaptersIdAndNum = pairs,
+                                                explicitReadIds = entry.readChapterIds,
+                                                lastChapterId = entry.lastChapterId
+                                            )
+                                        }
 
-                                                var showContextMenu by remember { mutableStateOf(false) }
-                                                val isDownloaded = remember(entry.manga.id, downloadTasks) {
-                                                    downloadManager.hasDownloadedChapters(entry.manga.id)
-                                                }
+                                        var showContextMenu by remember { mutableStateOf(false) }
+                                        val isDownloaded = remember(entry.manga.id, downloadTasks) {
+                                            downloadManager.hasDownloadedChapters(entry.manga.id)
+                                        }
 
-                                                Box(modifier = Modifier.weight(1f)) {
-                                                    Card(
-                                                        modifier = Modifier.fillMaxWidth()
-                                                            .onPointerEvent(PointerEventType.Press) { event ->
-                                                                when {
-                                                                    event.buttons.isSecondaryPressed -> showContextMenu =
-                                                                        true
-
-                                                                    event.buttons.isPrimaryPressed -> onOpenEntry(entry)
-                                                                }
-                                                            }) {
-                                                        Column(modifier = Modifier.padding(8.dp)) {
-                                                            Box {
-                                                                val newCount = userStore.getNewChaptersCount(entry.manga.id)
-                                                                MangaCoverWithBadge(
-                                                                    coverUrl = entry.manga.coverUrl,
-                                                                    title = entry.manga.title,
-                                                                    newChaptersCount = newCount,
-                                                                    refererUrl = entry.manga.publicUrl,
-                                                                    isDownloaded = isDownloaded,
-                                                                    progressFraction = if (cachedChapters.isNotEmpty()) progress else null,
-                                                                    showSnowCap = showSnowCap,
-                                                                    modifier = Modifier.fillMaxWidth().aspectRatio(0.68f).clip(RoundedCornerShape(8.dp))
-                                                                )
-
-                                                            }
-                                                            Spacer(modifier = Modifier.height(6.dp))
-                                                            Text(
-                                                                text = entry.manga.title,
-                                                                style = MaterialTheme.typography.titleSmall,
-                                                                fontWeight = FontWeight.Bold,
-                                                                maxLines = 2,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                            Text(
-                                                                text = entry.lastChapterTitle,
-                                                                style = MaterialTheme.typography.labelSmall,
-                                                                color = MaterialTheme.colorScheme.primary,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            Card(
+                                                modifier = Modifier.fillMaxWidth()
+                                                    .onPointerEvent(PointerEventType.Press) { event ->
+                                                        when {
+                                                            event.buttons.isSecondaryPressed -> showContextMenu = true
+                                                            event.buttons.isPrimaryPressed -> onOpenEntry(entry)
                                                         }
-                                                    }
-
-                                                    HistoryItemContextMenu(
-                                                        expanded = showContextMenu,
-                                                        entry = entry,
-                                                        userStore = userStore,
-                                                        service = service,
-                                                        onDismiss = { showContextMenu = false },
-                                                        onOpen = { onOpenEntry(entry) },
-                                                        onDataChanged = onDataChanged
+                                                    }) {
+                                                Column(modifier = Modifier.padding(8.dp)) {
+                                                    MangaCoverWithBadge(
+                                                        coverUrl = entry.manga.coverUrl,
+                                                        title = entry.manga.title,
+                                                        newChaptersCount = newCount,
+                                                        refererUrl = entry.manga.publicUrl,
+                                                        isDownloaded = isDownloaded,
+                                                        progressFraction = if (cachedChapters.isNotEmpty()) progress else null,
+                                                        showSnowCap = showSnowCap,
+                                                        modifier = Modifier.fillMaxWidth().aspectRatio(0.68f).clip(RoundedCornerShape(8.dp))
+                                                    )
+                                                    Spacer(modifier = Modifier.height(6.dp))
+                                                    Text(
+                                                        text = entry.manga.title,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = entry.lastChapterTitle,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
                                             }
-                                            repeat(gridColumns - rowItems.size) {
-                                                Spacer(modifier = Modifier.weight(1f))
-                                            }
+
+                                            HistoryItemContextMenu(
+                                                expanded = showContextMenu,
+                                                entry = entry,
+                                                userStore = userStore,
+                                                service = service,
+                                                onDismiss = { showContextMenu = false },
+                                                onOpen = { onOpenEntry(entry) },
+                                                onDataChanged = onDataChanged
+                                            )
                                         }
                                     }
-                                }
-                            }
-                        } else {
-                            items(entriesForDate, key = { it.manga.id }) { entry ->
-                                val cachedChapters = userStore.getCachedDetails(entry.manga.id)?.chapters.orEmpty()
-                                val (_, effectiveRead, progress) = remember(cachedChapters, entry) {
-                                    val pairs = cachedChapters.map { it.id to extractChapterNumber(it.number, it.title) }
-                                    computeSeriesProgress(
-                                        chaptersIdAndNum = pairs,
-                                        explicitReadIds = entry.readChapterIds,
-                                        lastChapterId = entry.lastChapterId
-                                    )
-                                }
-
-
-                                var showContextMenu by remember { mutableStateOf(false) }
-                                val isDownloaded = remember(entry.manga.id, downloadTasks) {
-                                    downloadManager.hasDownloadedChapters(entry.manga.id)
-                                }
-
-                                Box {
-                                    Card(
-                                        modifier = Modifier.fillMaxWidth()
-                                            .onPointerEvent(PointerEventType.Press) { event ->
-                                                when {
-                                                    event.buttons.isSecondaryPressed -> showContextMenu = true
-                                                    event.buttons.isPrimaryPressed -> onOpenEntry(entry)
-                                                }
-                                            }) {
-                                        Row(
-                                            modifier = Modifier.padding(12.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Box {
-                                                val newCount = userStore.getNewChaptersCount(entry.manga.id)
-                                                MangaCoverWithBadge(
-                                                    coverUrl = entry.manga.coverUrl,
-                                                    title = entry.manga.title,
-                                                    newChaptersCount = newCount,
-                                                    refererUrl = entry.manga.publicUrl,
-                                                    isDownloaded = isDownloaded,
-                                                    progressFraction = if (cachedChapters.isNotEmpty()) progress else null,
-                                                    showSnowCap = showSnowCap,
-                                                    modifier = Modifier.width(65.dp).height(95.dp).clip(RoundedCornerShape(8.dp))
-                                                )
-                                            }
-                                            Column(
-                                                modifier = Modifier.weight(1f),
-                                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                Text(
-                                                    entry.manga.title,
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                                Text(
-                                                    text = "Last Read: ${entry.lastChapterTitle} (Page ${entry.lastPageIndex + 1})",
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                                if (cachedChapters.isNotEmpty()) {
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                    ) {
-                                                        LinearProgressIndicator(
-                                                            progress = { progress },
-                                                            modifier = Modifier.weight(1f).height(5.dp).clip(RoundedCornerShape(3.dp))
-                                                        )
-                                                        // --- PASTE THE SECOND TEXT BLOCK RIGHT HERE ---
-                                                        Text(
-                                                            text = "$effectiveRead/${cachedChapters.size} (${(progress * 100).toInt()}%)",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = MaterialTheme.colorScheme.secondary
-                                                        )
-                                                        // ----------------------------------------------
-                                                    }
-                                                }
-                                            }
-                                        }
+                                    repeat(gridColumns - rowItems.size) {
+                                        Spacer(modifier = Modifier.weight(1f))
                                     }
-                                    HistoryItemContextMenu(
-                                        expanded = showContextMenu,
-                                        entry = entry,
-                                        userStore = userStore,
-                                        service = service,
-                                        onDismiss = { showContextMenu = false },
-                                        onOpen = { onOpenEntry(entry) },
-                                        onDataChanged = onDataChanged
-                                    )
                                 }
                             }
                         }

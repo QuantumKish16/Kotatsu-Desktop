@@ -197,7 +197,8 @@ fun MangaReaderScreen(
     }
 
     val modelStatuses by panelModelManager.statuses.collectAsState()
-    var isPanelModeActive by remember { mutableStateOf(false) }
+     val runtimeStatus by OnnxRuntimeLoader.runtimeStatus.collectAsState()
+     var isPanelModeActive by remember { mutableStateOf(false) }
     var showPanelModelDownloadDialog by remember { mutableStateOf(false) }
 
      val panelCache = remember(currentChapter.id, appSettings.selectedPanelModel) {
@@ -482,9 +483,11 @@ fun MangaReaderScreen(
      {
          if (!isPanelModeActive || readerMode != ReaderMode.SINGLE || pages.isEmpty()) return@LaunchedEffect
 
-         val variant = PanelModelVariant.entries.firstOrNull {
-             it.id == appSettings.selectedPanelModel && panelModelManager.isInstalled(it)
-         } ?: panelModelManager.installedVariants().firstOrNull() ?: return@LaunchedEffect
+         val spec = panelModelManager.resolveActiveSpec(
+             selectedId = appSettings.selectedPanelModel,
+             customModels = appSettings.customPanelModels
+         ) ?: return@LaunchedEffect
+
          val panelsRightToLeft = when (appSettings.panelDirection) {
              "RTL" -> true
              "LTR" -> false
@@ -495,7 +498,7 @@ fun MangaReaderScreen(
              if (targetIdx in panelCache || panelFailed.containsKey(targetIdx)) continue
 
              // Saved result from an earlier session? Use it, no model run needed.
-             val cacheKey = PanelResultCache.keyFor(variant, panelsRightToLeft, currentChapter.id, targetIdx, targetPage.url)
+             val cacheKey = PanelResultCache.keyFor(spec.id, panelsRightToLeft, currentChapter.id, targetIdx, targetPage.url)
              val saved = panelResultCache.get(cacheKey)
              if (saved != null) {
                  panelCache[targetIdx] = saved.first to saved.second.ifEmpty { listOf(OnnxPanelDetector.FULL_PAGE) }
@@ -517,7 +520,7 @@ fun MangaReaderScreen(
                      }
                      val buffered = OnnxPanelDetector.decodeImage(bytes) ?: error("Could not decode page")
                      val detected = OnnxPanelDetector.detectPanels(
-                         image = buffered, variant = variant,
+                         image = buffered, spec = spec,
                          modelManager = panelModelManager, isRightToLeft = panelsRightToLeft
                      )
                      val aspect = (buffered.width.toFloat() / buffered.height.toFloat()).coerceAtLeast(0.1f)
@@ -1037,7 +1040,7 @@ fun MangaReaderScreen(
                         hudInteractionTick++
                         if (isPanelModeActive) {
                             isPanelModeActive = false
-                        } else if (panelModelManager.installedVariants().isNotEmpty()) {
+                        } else if (panelModelManager.resolveActiveSpec(appSettings.selectedPanelModel, appSettings.customPanelModels) != null) {
                             panelFailed.clear()
                             isPanelModeActive = true
                         } else {
@@ -1141,9 +1144,10 @@ fun MangaReaderScreen(
                 }
             }
         }
+         val isRuntimeDownloading = runtimeStatus is RuntimeDownloadStatus.Downloading
          AnimatedVisibility(
              visible = isPanelModeActive && readerMode == ReaderMode.SINGLE &&
-                     pages.isNotEmpty() && panelCache[currentPageIndex] == null,
+                     pages.isNotEmpty() && (panelCache[currentPageIndex] == null || isRuntimeDownloading),
              enter = fadeIn() + slideInVertically { -it },
              exit = fadeOut() + slideOutVertically { -it },
              modifier = Modifier.align(Alignment.TopCenter).padding(top = 72.dp)
@@ -1154,16 +1158,46 @@ fun MangaReaderScreen(
                      verticalAlignment = Alignment.CenterVertically,
                      horizontalArrangement = Arrangement.spacedBy(10.dp)
                  ) {
+                     val rt = runtimeStatus
                      val failure = panelFailed[currentPageIndex]
-                     if (failure == null) {
-                         CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
-                         Text("Detecting panels… you can keep reading", color = Color.White,
-                             style = MaterialTheme.typography.labelLarge)
-                     } else {
-                         Text("Couldn't detect panels on this page", color = Color.White,
-                             style = MaterialTheme.typography.labelLarge)
-                         TextButton(onClick = { panelFailed.remove(currentPageIndex); panelRetryTick++ }) {
-                             Text("Retry")
+                     when {
+                         rt is RuntimeDownloadStatus.Downloading -> {
+                             CircularProgressIndicator(
+                                 progress = { rt.progress.coerceAtLeast(0.05f) },
+                                 modifier = Modifier.size(16.dp),
+                                 strokeWidth = 2.dp,
+                                 color = Color.White
+                             )
+                             Text(
+                                 text = rt.stage,
+                                 color = Color.White,
+                                 style = MaterialTheme.typography.labelLarge
+                             )
+                         }
+                         rt is RuntimeDownloadStatus.Error -> {
+                             Text(
+                                 text = "Runtime error: ${rt.message}",
+                                 color = MaterialTheme.colorScheme.error,
+                                 style = MaterialTheme.typography.labelLarge
+                             )
+                         }
+                         failure == null -> {
+                             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                             Text(
+                                 "Detecting panels… you can keep reading",
+                                 color = Color.White,
+                                 style = MaterialTheme.typography.labelLarge
+                             )
+                         }
+                         else -> {
+                             Text(
+                                 "Couldn't detect panels on this page",
+                                 color = Color.White,
+                                 style = MaterialTheme.typography.labelLarge
+                             )
+                             TextButton(onClick = { panelFailed.remove(currentPageIndex); panelRetryTick++ }) {
+                                 Text("Retry")
+                             }
                          }
                      }
                  }
