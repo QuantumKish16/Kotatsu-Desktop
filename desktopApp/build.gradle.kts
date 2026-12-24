@@ -24,7 +24,7 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:5.5.1")
     implementation("org.jsoup:jsoup:1.24.1")
-    implementation("org.json:json:20260814")
+    implementation("org.json:json:20261213")
     compileOnly("com.microsoft.onnxruntime:onnxruntime:1.32.0")
 
 }
