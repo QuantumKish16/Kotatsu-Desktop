@@ -160,12 +160,85 @@ fun MangaDetailsScreen(
     var chapterFilterQuery by remember { mutableStateOf("") }
     var sortChaptersAscending by remember { mutableStateOf(true) }
     var showUnreadOnly by remember { mutableStateOf(false) }
-    var selectedBranch by remember(initialManga.id) { mutableStateOf<String?>(null) }
+    var selectedBranch by remember(initialManga.id) {
+        mutableStateOf(userStore.getPerMangaReaderSettings(initialManga.id)?.selectedBranch)
+    }
     var branchMenuExpanded by remember { mutableStateOf(false) }
     var showBatchSaveDialog by remember { mutableStateOf(false) }
     var detailsMenuExpanded by remember { mutableStateOf(false) }
     var showAlternativesDialog by remember { mutableStateOf(false) }
 
+
+
+    LaunchedEffect(detailedManga.id, appSettings.autoBindTrackers) {
+        if (!appSettings.autoBindTrackers) return@LaunchedEffect
+        if (detailedManga.id in appSettings.autoBindAttemptedIds) return@LaunchedEffect
+
+        val hasAniList = appSettings.anilistAccessToken.isNotBlank()
+        val hasMangaBaka = appSettings.mangabakaAccessToken.isNotBlank()
+        if (!hasAniList && !hasMangaBaka) return@LaunchedEffect
+
+        val candidateTitles = listOf(detailedManga.title) + detailedManga.altTitles
+        val currentBindings = userStore.getTrackedBindings(detailedManga.id)
+        var updatedAny = false
+
+        if (hasAniList && currentBindings.none { it.trackerId == "ANILIST" }) {
+            val hit = TrackerSyncService.findBestAutoMatch(
+                trackerId = "ANILIST",
+                titles = candidateTitles,
+                token = appSettings.anilistAccessToken
+            )
+            if (hit != null) {
+                userStore.saveTrackedBinding(
+                    detailedManga.id,
+                    TrackedMangaBinding(
+                        trackerId = hit.trackerId,
+                        remoteSeriesId = hit.remoteSeriesId,
+                        remoteTitle = hit.title,
+                        remoteUrl = hit.siteUrl,
+                        totalRemoteChapters = hit.totalChapters
+                    )
+                )
+                updatedAny = true
+            }
+        }
+
+        if (hasMangaBaka && currentBindings.none { it.trackerId == "MANGABAKA" }) {
+            val validToken = runCatching {
+                TrackerSyncService.ensureValidMangaBakaToken(appSettings, onSettingsChanged)
+            }.getOrNull().orEmpty()
+            if (validToken.isNotBlank()) {
+                val hit = TrackerSyncService.findBestAutoMatch(
+                    trackerId = "MANGABAKA",
+                    titles = candidateTitles,
+                    token = validToken
+                )
+                if (hit != null) {
+                    userStore.saveTrackedBinding(
+                        detailedManga.id,
+                        TrackedMangaBinding(
+                            trackerId = hit.trackerId,
+                            remoteSeriesId = hit.remoteSeriesId,
+                            remoteTitle = hit.title,
+                            remoteUrl = hit.siteUrl,
+                            totalRemoteChapters = hit.totalChapters
+                        )
+                    )
+                    updatedAny = true
+                }
+            }
+        }
+
+        // Mark as attempted so manual "Unbind" isn't immediately re-bound
+        onSettingsChanged(
+            appSettings.copy(
+                autoBindAttemptedIds = appSettings.autoBindAttemptedIds + detailedManga.id
+            )
+        )
+        if (updatedAny) {
+            boundTrackers = userStore.getTrackedBindings(detailedManga.id)
+        }
+    }
     LaunchedEffect(initialManga.id, source) {
         isRefreshing = true
         errorMessage = null
@@ -198,6 +271,12 @@ fun MangaDetailsScreen(
             .distinct()
             .sorted()
     }
+    LaunchedEffect(availableBranches, selectedBranch) {
+        if (!isRefreshing && selectedBranch != null && availableBranches.isNotEmpty() && selectedBranch !in availableBranches) {
+            selectedBranch = null
+        }
+    }
+
     // Normalize chapter order from Chapter 1 -> Latest even if the source lists newest first!
     val oldestToNewestPairs = remember(chapters) {
         val withNums = chapters.map { it.id to extractChapterNumber(it.number, it.title) }
@@ -231,6 +310,10 @@ fun MangaDetailsScreen(
             matchesQuery && matchesUnread && matchesBranch
         }
         if (sortChaptersAscending) filtered else filtered.asReversed()
+    }
+    val readerChapters = remember(chapters, selectedBranch) {
+        if (selectedBranch == null) chapters
+        else chapters.filter { it.branch?.trim() == selectedBranch }.ifEmpty { chapters }
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
@@ -395,15 +478,23 @@ fun MangaDetailsScreen(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                if (historyEntry != null && chapters.isNotEmpty()) {
-                    val resumeIndex = chapters.indexOfFirst { it.id == historyEntry.lastChapterId }
+                if (historyEntry != null && readerChapters.isNotEmpty()) {
+                    val resumeIndex = readerChapters.indexOfFirst { it.id == historyEntry.lastChapterId }
+                        .takeIf { it >= 0 }
+                        ?: readerChapters.indexOfFirst { ch ->
+                            val chNum = extractChapterNumber(ch.number, ch.title)
+                            historyEntry.lastChapterNumber > 0f && chNum == historyEntry.lastChapterNumber
+                        }
                     if (resumeIndex >= 0) {
+                        val resumeChapter = readerChapters[resumeIndex]
+                        val resumeTitle = resumeChapter.title ?: historyEntry.lastChapterTitle
                         Spacer(modifier = Modifier.height(6.dp))
                         Button(
                             onClick = {
-                                onChapterClick(detailedManga, chapters, resumeIndex, historyEntry.lastPageIndex)
-                            }) {
-                            Text("▶ Resume ${historyEntry.lastChapterTitle} (Page ${historyEntry.lastPageIndex + 1})")
+                                onChapterClick(detailedManga, readerChapters, resumeIndex, historyEntry.lastPageIndex)
+                            }
+                        ) {
+                            Text("▶ Resume $resumeTitle (Page ${historyEntry.lastPageIndex + 1})")
                         }
                     }
                 }
@@ -480,6 +571,16 @@ fun MangaDetailsScreen(
                             onClick = {
                                 selectedBranch = null
                                 branchMenuExpanded = false
+                                val existingPrefs = userStore.getPerMangaReaderSettings(detailedManga.id)
+                                    ?: PerMangaReaderSettings(
+                                        readerModeName = appSettings.defaultReaderModeName,
+                                        isRightToLeft = appSettings.defaultRtl,
+                                        webtoonWidthPercent = appSettings.webtoonWidthPercent
+                                    )
+                                userStore.savePerMangaReaderSettings(
+                                    detailedManga.id,
+                                    existingPrefs.copy(selectedBranch = null)
+                                )
                             }
                         )
                         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
@@ -496,6 +597,16 @@ fun MangaDetailsScreen(
                                 onClick = {
                                     selectedBranch = branchName
                                     branchMenuExpanded = false
+                                    val existingPrefs = userStore.getPerMangaReaderSettings(detailedManga.id)
+                                        ?: PerMangaReaderSettings(
+                                            readerModeName = appSettings.defaultReaderModeName,
+                                            isRightToLeft = appSettings.defaultRtl,
+                                            webtoonWidthPercent = appSettings.webtoonWidthPercent
+                                        )
+                                    userStore.savePerMangaReaderSettings(
+                                        detailedManga.id,
+                                        existingPrefs.copy(selectedBranch = branchName)
+                                    )
                                 }
                             )
                         }
@@ -515,8 +626,17 @@ fun MangaDetailsScreen(
         Spacer(modifier = Modifier.height(8.dp))
 
         val listState = rememberLazyListState()
-        // Auto-scroll chapter list to the last-read chapter when opening a previously read manga
-        LaunchedEffect(historyEntry?.lastChapterId, displayedChapters.size) {
+        var hasUserScrolled by remember(initialManga.id) { mutableStateOf(false) }
+
+        // Detect manual scrolling (mouse wheel, drag, or scrollbar)
+        LaunchedEffect(listState.isScrollInProgress) {
+            if (listState.isScrollInProgress) {
+                hasUserScrolled = true
+            }
+        }
+        // Auto-scroll to last-read chapter only if the user hasn't scrolled manually
+        LaunchedEffect(historyEntry?.lastChapterId, displayedChapters.size, isRefreshing) {
+            if (hasUserScrolled) return@LaunchedEffect
             val lastId = historyEntry?.lastChapterId ?: return@LaunchedEffect
             if (displayedChapters.isEmpty()) return@LaunchedEffect
             val targetListIndex = displayedChapters.indexOfFirst { (_, ch) -> ch.id == lastId }
@@ -524,14 +644,12 @@ fun MangaDetailsScreen(
                 listState.scrollToItem((targetListIndex - 1).coerceAtLeast(0))
             }
         }
-
         Box(modifier = Modifier.fillMaxSize()) {
-            val detailsListState = rememberLazyListState()
             LazyColumn(
-                state = detailsListState,
+                state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .smoothScroll(detailsListState,appSettings),
+                    .smoothScroll(listState,appSettings),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ){
                 items(displayedChapters, key = { it.second.id }) { (originalIndex, chapter) ->
@@ -551,9 +669,12 @@ fun MangaDetailsScreen(
                             if (chapter.id !in openedNewChapterIds) {
                                 openedNewChapterIds.add(chapter.id)
                             }
-                            onChapterClick(detailedManga, chapters, originalIndex, 0)
+                            val targetIndex = readerChapters.indexOfFirst { it.id == chapter.id }
+                                .takeIf { it >= 0 } ?: originalIndex
+                            onChapterClick(detailedManga, readerChapters, targetIndex, 0)
                         }
-                    ) {
+                    )
+                    {
                         Row(
                             modifier = Modifier.padding(12.dp).fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),

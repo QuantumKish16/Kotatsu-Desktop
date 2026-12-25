@@ -247,7 +247,8 @@ data class AppSettings(
     val smoothScrollEnabled: Boolean = true,
     val smoothScrollStepPx: Float = 155f,      // Fastness: 60f (Slow) .. 280f (Ultra Fast)
     val smoothScrollStiffness: Float = 240f,   // Smoothness: 120f (Very Soft Glide) .. 550f (Snappy)
-
+    val autoBindTrackers: Boolean = true,
+    val autoBindAttemptedIds: Set<Long> = emptySet(),
 )
 
 
@@ -258,7 +259,8 @@ data class AppSettings(
 data class PerMangaReaderSettings(
     val readerModeName: String = "SINGLE",
     val isRightToLeft: Boolean = false,
-    val webtoonWidthPercent: Float = 0.75f
+    val webtoonWidthPercent: Float = 0.75f,
+    val selectedBranch: String? = null,
 )
 
 @Serializable

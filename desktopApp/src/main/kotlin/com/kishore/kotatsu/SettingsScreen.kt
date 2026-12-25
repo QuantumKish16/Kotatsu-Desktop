@@ -1507,6 +1507,7 @@ fun SettingsScreen(
                                         }
                                     }
                                 )
+
                                 PreferenceClickRow(
                                     icon = Icons.AutoMirrored.Rounded.Logout,
                                     title = "Sign out of Kotatsu Sync",
@@ -1544,6 +1545,16 @@ fun SettingsScreen(
                                 subtitle = if (appSettings.mangabakaAccessToken.isNotBlank()) "Connected • Tap to update or disconnect" else "Not connected • Tap to connect",
                                 onClick = { showMangaBakaDialog = true }
                             )
+                            PreferenceSwitchRow(
+                                icon = Icons.Rounded.AutoFixHigh,
+                                title = "Auto-bind series to trackers",
+                                subtitle = "Automatically match and link manga on AniList or MangaBaka when opening details",
+                                checked = appSettings.autoBindTrackers,
+                                onCheckedChange = { enabled ->
+                                    onSettingsChanged(appSettings.copy(autoBindTrackers = enabled))
+                                }
+                            )
+
                         }
                     }
 

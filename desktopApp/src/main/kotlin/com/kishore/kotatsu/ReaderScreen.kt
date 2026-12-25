@@ -134,7 +134,23 @@ fun MangaReaderScreen(
     onOpenSettings: () -> Unit
 )
  {
-    val currentChapter = chapters.getOrNull(currentChapterIndex) ?: return
+     val savedMangaReaderPrefs = remember(manga.id) { userStore.getPerMangaReaderSettings(manga.id) }
+     val savedBranch = savedMangaReaderPrefs?.selectedBranch
+
+     val effectiveChapters = remember(chapters, savedBranch) {
+         if (savedBranch == null) {
+             chapters
+         } else {
+             chapters.filter { it.branch?.trim() == savedBranch }.ifEmpty { chapters }
+         }
+     }
+
+     val effectiveChapterIndex = remember(effectiveChapters, chapters, currentChapterIndex) {
+         val targetId = chapters.getOrNull(currentChapterIndex)?.id
+         effectiveChapters.indexOfFirst { it.id == targetId }.coerceAtLeast(0)
+     }
+
+     val currentChapter = effectiveChapters.getOrNull(effectiveChapterIndex) ?: return
     // Detect whether this source's chapter list is ordered newest-first (Ch 100 -> Ch 1) or oldest-first (Ch 1 -> Ch 100)
     val isNewestFirst = remember(chapters) {
         if (chapters.size < 2) false
@@ -146,12 +162,17 @@ fun MangaReaderScreen(
     }
     val nextChapterIndex = if (isNewestFirst) currentChapterIndex - 1 else currentChapterIndex + 1
     val prevChapterIndex = if (isNewestFirst) currentChapterIndex + 1 else currentChapterIndex - 1
+     fun selectEffectiveChapter(effIdx: Int) {
+         val targetChapter = effectiveChapters.getOrNull(effIdx) ?: return
+         val originalIdx = chapters.indexOfFirst { it.id == targetChapter.id }
+         if (originalIdx >= 0) {
+             onSelectChapterIndex(originalIdx)
+         }
+     }
 
-    var pages by remember(currentChapter.id) { mutableStateOf<List<MangaPage>>(emptyList()) }
+     var pages by remember(currentChapter.id) { mutableStateOf<List<MangaPage>>(emptyList()) }
     var isLoading by remember(currentChapter.id) { mutableStateOf(true) }
     var errorMessage by remember(currentChapter.id) { mutableStateOf<String?>(null) }
-    val savedMangaReaderPrefs = remember(manga.id) { userStore.getPerMangaReaderSettings(manga.id) }
-
     var readerMode by remember(manga.id) {
         val modeName = savedMangaReaderPrefs?.readerModeName ?: appSettings.defaultReaderModeName
         mutableStateOf(runCatching { ReaderMode.valueOf(modeName) }.getOrDefault(ReaderMode.SINGLE))
@@ -235,8 +256,8 @@ fun MangaReaderScreen(
          if (readerMode == ReaderMode.HORIZONTAL_STRIP) {
              if (horizontalCurrentIndex < pages.lastIndex) {
                  scope.launch { horizontalStripState.animateScrollToItem(horizontalCurrentIndex + 1) }
-             } else if (nextChapterIndex in chapters.indices) {
-                 onSelectChapterIndex(nextChapterIndex)
+             } else if (nextChapterIndex in effectiveChapters.indices) {
+                 selectEffectiveChapter(nextChapterIndex)
              }
              return
          }
@@ -244,8 +265,8 @@ fun MangaReaderScreen(
          val next = currentPageIndex + pageStep
          if (next <= pages.lastIndex) {
              currentPageIndex = next
-         } else if (nextChapterIndex in chapters.indices) {
-             onSelectChapterIndex(nextChapterIndex)
+         } else if (nextChapterIndex in effectiveChapters.indices) {
+             selectEffectiveChapter(nextChapterIndex)
          }
      }
 
@@ -596,11 +617,11 @@ fun MangaReaderScreen(
                             if (isRightToLeft) goNextPage() else goPrevPage()
                             true
                         }
-                        event.key == Key.N && nextChapterIndex in chapters.indices -> {
+                        event.key == Key.N && nextChapterIndex in effectiveChapters.indices -> {
                             onSelectChapterIndex(nextChapterIndex)
                             true
                         }
-                        event.key == Key.P && prevChapterIndex in chapters.indices -> {
+                        event.key == Key.P && prevChapterIndex in effectiveChapters.indices -> {
                             onSelectChapterIndex(prevChapterIndex)
                             true
                         }
@@ -693,8 +714,8 @@ fun MangaReaderScreen(
                         }
 
                         item(key = "webtoon_chapter_footer") {
-                            val nextChapter = chapters.getOrNull(nextChapterIndex)
-                            val prevChapter = chapters.getOrNull(prevChapterIndex)
+                            val nextChapter = effectiveChapters.getOrNull(nextChapterIndex)
+                            val prevChapter = effectiveChapters.getOrNull(prevChapterIndex)
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth(webtoonWidthPercent)
@@ -1059,7 +1080,7 @@ fun MangaReaderScreen(
                 }
                 OutlinedButton(
                     onClick = { onSelectChapterIndex(prevChapterIndex) },
-                    enabled = prevChapterIndex in chapters.indices
+                    enabled = prevChapterIndex in effectiveChapters.indices
                 ) {
                     Text("Prev Ch", color = Color.White)
                 }
@@ -1469,8 +1490,8 @@ fun MangaReaderScreen(
                 manga = manga,
                 chapter = currentChapter,
                 source = source,
-                chapterIndex = currentChapterIndex,
-                totalChapters = chapters.size,
+                chapterIndex = effectiveChapterIndex,
+                totalChapters = effectiveChapters.size,
                 currentPage = (activeAnchorIndex + 1).coerceAtLeast(1),
                 totalPages = pages.size,
                 isOffline = pages.firstOrNull()?.url?.startsWith("file:", ignoreCase = true) == true,
@@ -1481,52 +1502,55 @@ fun MangaReaderScreen(
             )
         }
 
-        pendingReaderScopePrompt?.let { pendingPrefs ->
-            AlertDialog(
-                onDismissRequest = {
-                    userStore.savePerMangaReaderSettings(manga.id, pendingPrefs)
-                    pendingReaderScopePrompt = null
-                    hudInteractionTick++
-                },
-                title = {
-                    Text("Apply Reader Settings", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                },
-                text = {
-                    Text(
-                        "Would you like to remember these reader options only for \"${manga.title}\" or apply them globally as your default for all manga?"
-                    )
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            userStore.savePerMangaReaderSettings(manga.id, pendingPrefs)
-                            onSettingsChanged(
-                                appSettings.copy(
-                                    defaultReaderModeName = pendingPrefs.readerModeName,
-                                    defaultRtl = pendingPrefs.isRightToLeft,
-                                    webtoonWidthPercent = pendingPrefs.webtoonWidthPercent
-                                )
-                            )
-                            pendingReaderScopePrompt = null
-                            hudInteractionTick++
-                        }
-                    ) {
-                        Text("Globally (All Manga)")
-                    }
-                },
-                dismissButton = {
-                    OutlinedButton(
-                        onClick = {
-                            userStore.savePerMangaReaderSettings(manga.id, pendingPrefs)
-                            pendingReaderScopePrompt = null
-                            hudInteractionTick++
-                        }
-                    ) {
-                        Text("This Manga Only")
-                    }
-                }
-            )
-        }
+         pendingReaderScopePrompt?.let { pendingPrefs ->
+             val currentBranch = userStore.getPerMangaReaderSettings(manga.id)?.selectedBranch
+             val prefsWithBranch = pendingPrefs.copy(selectedBranch = currentBranch)
+
+             AlertDialog(
+                 onDismissRequest = {
+                     userStore.savePerMangaReaderSettings(manga.id, prefsWithBranch)
+                     pendingReaderScopePrompt = null
+                     hudInteractionTick++
+                 },
+                 title = {
+                     Text("Apply Reader Settings", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                 },
+                 text = {
+                     Text(
+                         "Would you like to remember these reader options only for \"${manga.title}\" or apply them globally as your default for all manga?"
+                     )
+                 },
+                 confirmButton = {
+                     Button(
+                         onClick = {
+                             userStore.savePerMangaReaderSettings(manga.id, prefsWithBranch)
+                             onSettingsChanged(
+                                 appSettings.copy(
+                                     defaultReaderModeName = pendingPrefs.readerModeName,
+                                     defaultRtl = pendingPrefs.isRightToLeft,
+                                     webtoonWidthPercent = pendingPrefs.webtoonWidthPercent
+                                 )
+                             )
+                             pendingReaderScopePrompt = null
+                             hudInteractionTick++
+                         }
+                     ) {
+                         Text("Globally (All Manga)")
+                     }
+                 },
+                 dismissButton = {
+                     OutlinedButton(
+                         onClick = {
+                             userStore.savePerMangaReaderSettings(manga.id, prefsWithBranch)
+                             pendingReaderScopePrompt = null
+                             hudInteractionTick++
+                         }
+                     ) {
+                         Text("This Manga Only")
+                     }
+                 }
+             )
+         }
 
 
     }

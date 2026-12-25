@@ -530,5 +530,40 @@ status
             }
         }
     }
+    private fun normalizeTitle(raw: String): String =
+        raw.lowercase()
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+    suspend fun findBestAutoMatch(
+        trackerId: String,
+        titles: List<String>,
+        token: String
+    ): TrackerSearchHit? {
+        val cleanTitles = titles.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (cleanTitles.isEmpty()) return null
+        val normalizedTargets = cleanTitles.map { normalizeTitle(it) }.toSet()
+
+        for (query in cleanTitles.take(2)) {
+            val hits = searchSeries(trackerId, query, token).getOrNull().orEmpty()
+            // 1. Exact normalized match
+            val exact = hits.firstOrNull { normalizeTitle(it.title) in normalizedTargets }
+            if (exact != null) return exact
+
+            // 2. Prefix/contains match if lengths are reasonably close (avoids binding spinoffs)
+            val close = hits.firstOrNull { hit ->
+                val normHit = normalizeTitle(hit.title)
+                normalizedTargets.any { target ->
+                    normHit.isNotEmpty() && target.isNotEmpty() &&
+                            (normHit.startsWith(target) || target.startsWith(normHit)) &&
+                            kotlin.math.abs(normHit.length - target.length) <= 8
+                }
+            }
+            if (close != null) return close
+        }
+        return null
+    }
+
 
 }
