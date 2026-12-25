@@ -171,6 +171,16 @@ fun main(args: Array<String>) = application {
                 loadedStore.updateSettings(normalizedSettings)
             }
             appSettings = normalizedSettings
+            // Restore saved window geometry
+            val w = normalizedSettings.windowWidth.coerceIn(800, 3840)
+            val h = normalizedSettings.windowHeight.coerceIn(600, 2160)
+            windowState.size = androidx.compose.ui.unit.DpSize(w.dp, h.dp)
+            if (normalizedSettings.windowX >= 0 && normalizedSettings.windowY >= 0) {
+                windowState.position = androidx.compose.ui.window.WindowPosition(
+                    normalizedSettings.windowX.dp,
+                    normalizedSettings.windowY.dp
+                )
+            }
 
             startupStatus = "Initializing manga sources..."
             val loadedService = MangaService().apply {
@@ -180,6 +190,7 @@ fun main(args: Array<String>) = application {
             // Initialize Coil ImageLoader ONCE at startup instead of on every recomposition
             SingletonImageLoader.setSafe { context ->
                 val cacheDir = File(System.getProperty("user.home"), ".kotatsu-desktop/image_cache").apply { mkdirs() }
+                val cacheBytes = normalizedSettings.imageCacheSizeMb.coerceIn(128, 4096).toLong() * 1024L * 1024L
                 ImageLoader.Builder(context)
                     .maxBitmapSize(Size.ORIGINAL)
                     .components {
@@ -193,7 +204,7 @@ fun main(args: Array<String>) = application {
                     .diskCache {
                         DiskCache.Builder()
                             .directory(cacheDir.toOkioPath())
-                            .maxSizeBytes(512L * 1024L * 1024L)
+                            .maxSizeBytes(cacheBytes)
                             .build()
                     }
                     .build()
@@ -255,6 +266,21 @@ fun main(args: Array<String>) = application {
         var isInstallingUpdate by remember { mutableStateOf(false) }
         var updateInstallStatus by remember { mutableStateOf("") }
         val appUpdateScope = rememberCoroutineScope()
+
+        LaunchedEffect(windowState.size, windowState.position, isBorderlessFullscreen) {
+            if (!isBorderlessFullscreen && userStore != null) {
+                delay(600L)
+                val w = windowState.size.width.value.toInt().coerceIn(800, 3840)
+                val h = windowState.size.height.value.toInt().coerceIn(600, 2160)
+                val x = windowState.position.x.value.toInt()
+                val y = windowState.position.y.value.toInt()
+                if (w != appSettings.windowWidth || h != appSettings.windowHeight || x != appSettings.windowX || y != appSettings.windowY) {
+                    val updated = appSettings.copy(windowWidth = w, windowHeight = h, windowX = x, windowY = y)
+                    appSettings = updated
+                    userStore?.updateSettings(updated)
+                }
+            }
+        }
 
 
         fun applyMaximizedBounds(fullscreen: Boolean) {

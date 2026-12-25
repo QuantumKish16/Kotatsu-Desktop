@@ -36,6 +36,18 @@ data class SourceSearchResult @OptIn(DirectParsersAccess::class) constructor(
     val results: List<Manga>
 )
 
+data class SourceHealthRecord(
+    val sourceName: String,
+    val lastSuccessAt: Long = 0L,
+    val lastErrorAt: Long = 0L,
+    val lastLatencyMs: Long = -1L,
+    val consecutiveFailures: Int = 0,
+    val lastErrorMessage: String? = null
+) {
+    val isHealthy: Boolean
+        get() = consecutiveFailures == 0 && lastSuccessAt > 0L
+}
+
 class MangaService {
     private val context = DesktopMangaContext()
     @OptIn(DirectParsersAccess::class)
@@ -508,6 +520,56 @@ class MangaService {
             }
             else -> url
         }
+    }
+
+    private val sourceHealth = ConcurrentHashMap<String, SourceHealthRecord>()
+
+    fun getSourceHealthSnapshot(): Map<String, SourceHealthRecord> = sourceHealth.toMap()
+
+    fun recordSourceSuccess(sourceName: String, latencyMs: Long) {
+        val now = System.currentTimeMillis()
+        sourceHealth[sourceName] = SourceHealthRecord(
+            sourceName = sourceName,
+            lastSuccessAt = now,
+            lastErrorAt = sourceHealth[sourceName]?.lastErrorAt ?: 0L,
+            lastLatencyMs = latencyMs,
+            consecutiveFailures = 0,
+            lastErrorMessage = null
+        )
+    }
+
+    fun recordSourceFailure(sourceName: String, error: Throwable) {
+        val now = System.currentTimeMillis()
+        val prev = sourceHealth[sourceName]
+        sourceHealth[sourceName] = SourceHealthRecord(
+            sourceName = sourceName,
+            lastSuccessAt = prev?.lastSuccessAt ?: 0L,
+            lastErrorAt = now,
+            lastLatencyMs = prev?.lastLatencyMs ?: -1L,
+            consecutiveFailures = (prev?.consecutiveFailures ?: 0) + 1,
+            lastErrorMessage = error.message ?: error.javaClass.simpleName
+        )
+    }
+
+    @OptIn(DirectParsersAccess::class)
+    suspend fun probeSourceHealth(source: MangaParserSource): SourceHealthRecord = withContext(Dispatchers.IO) {
+        val start = System.currentTimeMillis()
+        runCatching {
+            val parser = getParser(source)
+            withTimeoutOrNull(12_000L) {
+                parser.getList(0, SortOrder.POPULARITY, MangaListFilter.EMPTY)
+            } ?: error("Timed out after 12s")
+        }.fold(
+            onSuccess = {
+                val elapsed = System.currentTimeMillis() - start
+                recordSourceSuccess(source.name, elapsed)
+                sourceHealth[source.name]!!
+            },
+            onFailure = { err ->
+                recordSourceFailure(source.name, err)
+                sourceHealth[source.name]!!
+            }
+        )
     }
 
     suspend fun testDohResolution(provider: String, testHost: String = "api.mangadex.org"): Result<String> =

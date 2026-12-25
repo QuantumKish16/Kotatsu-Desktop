@@ -2296,6 +2296,8 @@ fun SettingsScreen(
                 SettingsSubScreen.PERFORMANCE -> {
                     var showPreloadDialog by remember { mutableStateOf(false) }
                     var showSearchScopeDialog by remember { mutableStateOf(false) }
+                    var showPerfModeDialog by remember { mutableStateOf(false) }
+                    var showCacheSizeDialog by remember { mutableStateOf(false) }
 
                     val preloadLabel = when (appSettings.preloadPagesCount) {
                         0 -> "Off"
@@ -2308,6 +2310,29 @@ fun SettingsScreen(
 
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Performance Profile",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                            PreferenceClickRow(
+                                icon = Icons.Rounded.Tune,
+                                title = "Performance mode",
+                                subtitle = when (appSettings.performanceMode) {
+                                    "BATTERY" -> "Battery-friendly (16-bit images, reduced preloading, 1 download)"
+                                    "PERFORMANCE" -> "Performance (32-bit images, 10-page preload, 4 downloads)"
+                                    else -> "Balanced (Recommended)"
+                                },
+                                onClick = { showPerfModeDialog = true }
+                            )
+                            PreferenceClickRow(
+                                icon = Icons.Rounded.Storage,
+                                title = "Image disk cache limit",
+                                subtitle = "${appSettings.imageCacheSizeMb} MB",
+                                onClick = { showCacheSizeDialog = true }
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
                             Text(
                                 text = "Memory & Bandwidth",
                                 style = MaterialTheme.typography.labelLarge,
@@ -2383,6 +2408,95 @@ fun SettingsScreen(
                             onSelect = { onSettingsChanged(appSettings.copy(maxSearchSources = it)) },
                             onDismiss = { showSearchScopeDialog = false }
                         )
+                    }
+                    if (showPerfModeDialog) {
+                        SingleChoicePreferenceDialog(
+                            title = "Performance mode",
+                            options = listOf(
+                                "BATTERY" to "Battery-friendly",
+                                "BALANCED" to "Balanced (Recommended)",
+                                "PERFORMANCE" to "Performance"
+                            ),
+                            selectedValue = appSettings.performanceMode,
+                            onSelect = { mode ->
+                                val updated = when (mode) {
+                                    "BATTERY" -> appSettings.copy(
+                                        performanceMode = mode,
+                                        trueColor32Bit = false,
+                                        reduceOffscreenQuality = true,
+                                        preloadPagesCount = 1,
+                                        maxConcurrentDownloads = 1
+                                    )
+                                    "PERFORMANCE" -> appSettings.copy(
+                                        performanceMode = mode,
+                                        trueColor32Bit = true,
+                                        reduceOffscreenQuality = false,
+                                        preloadPagesCount = 10,
+                                        maxConcurrentDownloads = 4
+                                    )
+                                    else -> appSettings.copy(
+                                        performanceMode = mode,
+                                        trueColor32Bit = true,
+                                        reduceOffscreenQuality = true,
+                                        preloadPagesCount = 3,
+                                        maxConcurrentDownloads = 2
+                                    )
+                                }
+                                onSettingsChanged(updated)
+                            },
+                            onDismiss = { showPerfModeDialog = false }
+                        )
+                    }
+                    if (showCacheSizeDialog) {
+                        SingleChoicePreferenceDialog(
+                            title = "Image disk cache limit",
+                            options = listOf(256, 512, 1024, 2048).map { it to "$it MB" },
+                            selectedValue = appSettings.imageCacheSizeMb,
+                            onSelect = { onSettingsChanged(appSettings.copy(imageCacheSizeMb = it)) },
+                            onDismiss = { showCacheSizeDialog = false }
+                        )
+                    }
+                }
+                SettingsSubScreen.SHORTCUTS -> {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Reader & Navigation Shortcuts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            PreferenceSwitchRow(
+                                icon = Icons.Rounded.SpaceBar,
+                                title = "Spacebar advances page / scrolls",
+                                subtitle = "Use Space to move to the next page or scroll in Webtoon mode",
+                                checked = appSettings.shortcutSpaceNext,
+                                onCheckedChange = { onSettingsChanged(appSettings.copy(shortcutSpaceNext = it)) }
+                            )
+                            PreferenceSwitchRow(
+                                icon = Icons.Rounded.Fullscreen,
+                                title = "Press 'F' to toggle Fullscreen",
+                                subtitle = "In addition to F11 (Esc exits fullscreen)",
+                                checked = appSettings.shortcutAltFullscreen.equals("F", ignoreCase = true),
+                                onCheckedChange = {
+                                    onSettingsChanged(appSettings.copy(shortcutAltFullscreen = if (it) "F" else ""))
+                                }
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                            val shortcuts = listOf(
+                                "Left / Right Arrows" to "Previous / Next page (respects RTL)",
+                                "Page Up / Page Down" to "Previous / Next page",
+                                "Home / End" to "First / Last page of chapter",
+                                "Ctrl + Plus / Minus / 0" to "Zoom in / Zoom out / Reset zoom",
+                                "N / P" to "Next / Previous chapter",
+                                "H" to "Toggle Reader HUD",
+                                "F11 / Esc" to "Toggle / Exit Fullscreen"
+                            )
+                            shortcuts.forEach { (key, desc) ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(key, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyMedium)
+                                    Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
                     }
                 }
                 SettingsSubScreen.NETWORK -> {
@@ -2706,6 +2820,7 @@ fun SettingsScreen(
                                     }
                                 }
                             )
+                            var showResetConfirm by remember { mutableStateOf(false) }
                             PreferenceClickRow(
                                 icon = Icons.Rounded.DeleteSweep,
                                 title = "Clear reading history",
@@ -2716,6 +2831,33 @@ fun SettingsScreen(
                                     statusMessage = "Reading history cleared."
                                 }
                             )
+                            PreferenceClickRow(
+                                icon = Icons.Rounded.RestartAlt,
+                                title = "Reset all settings to defaults",
+                                subtitle = "Restore default appearance, reader, download, and network settings",
+                                onClick = { showResetConfirm = true }
+                            )
+                            if (showResetConfirm) {
+                                AlertDialog(
+                                    onDismissRequest = { showResetConfirm = false },
+                                    title = { Text("Reset Settings?") },
+                                    text = { Text("All preferences will be restored to defaults. Your library, history, and downloads will not be deleted.") },
+                                    confirmButton = {
+                                        Button(
+                                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                            onClick = {
+                                                val defaults = userStore.resetSettingsToDefaults()
+                                                onSettingsChanged(defaults)
+                                                showResetConfirm = false
+                                                statusMessage = "Settings reset to defaults."
+                                            }
+                                        ) { Text("Reset") }
+                                    },
+                                    dismissButton = {
+                                        TextButton(onClick = { showResetConfirm = false }) { Text("Cancel") }
+                                    }
+                                )
+                            }
                         }
                     }
 
@@ -2732,6 +2874,7 @@ fun SettingsScreen(
 
                 SettingsSubScreen.DOWNLOADS -> {
                     var cacheRefreshTick by remember { mutableStateOf(0) }
+                    var showConcurrentDialog by remember { mutableStateOf(false) }
                     val appRootDir = remember { File(System.getProperty("user.home"), ".kotatsu-desktop") }
                     val downloadsDir = downloadManager.defaultDownloadsDir
                     val imageCacheDir = remember { File(appRootDir, "image_cache") }
@@ -2759,16 +2902,48 @@ fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text("Downloaded Manga Size: $downloadsSize", style = MaterialTheme.typography.bodyLarge)
-                                OutlinedButton(
-                                    onClick = { openFolderCrossPlatform(downloadsDir) }
-                                ) {
-                                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Open Folder")
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val chooser = javax.swing.JFileChooser(downloadsDir).apply {
+                                                fileSelectionMode = javax.swing.JFileChooser.DIRECTORIES_ONLY
+                                                dialogTitle = "Select Downloads Folder"
+                                            }
+                                            if (chooser.showOpenDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION) {
+                                                val chosen = chooser.selectedFile.absolutePath
+                                                onSettingsChanged(appSettings.copy(customDownloadDir = chosen))
+                                                cacheRefreshTick++
+                                                statusMessage = "Download folder updated to $chosen"
+                                            }
+                                        }
+                                    ) {
+                                        Text("Change Folder")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { openFolderCrossPlatform(downloadsDir) }
+                                    ) {
+                                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Open Folder")
+                                    }
                                 }
-
-
                             }
+
+                            HorizontalDivider()
+
+                            PreferenceClickRow(
+                                icon = Icons.Rounded.DownloadForOffline,
+                                title = "Simultaneous downloads",
+                                subtitle = "${appSettings.maxConcurrentDownloads} concurrent download(s)",
+                                onClick = { showConcurrentDialog = true }
+                            )
+                            PreferenceSwitchRow(
+                                icon = Icons.Rounded.AutoDelete,
+                                title = "Auto-cleanup read chapters",
+                                subtitle = "Automatically remove downloaded chapters after marking them read",
+                                checked = appSettings.autoCleanupReadDownloads,
+                                onCheckedChange = { onSettingsChanged(appSettings.copy(autoCleanupReadDownloads = it)) }
+                            )
 
                             HorizontalDivider()
 
@@ -2800,6 +2975,15 @@ fun SettingsScreen(
                                 }
                             }
                         }
+                    }
+                    if (showConcurrentDialog) {
+                        SingleChoicePreferenceDialog(
+                            title = "Simultaneous downloads",
+                            options = (1..6).map { it to "$it concurrent download(s)" },
+                            selectedValue = appSettings.maxConcurrentDownloads,
+                            onSelect = { onSettingsChanged(appSettings.copy(maxConcurrentDownloads = it)) },
+                            onDismiss = { showConcurrentDialog = false }
+                        )
                     }
                 }
 

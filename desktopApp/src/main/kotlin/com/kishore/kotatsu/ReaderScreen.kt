@@ -206,6 +206,9 @@ fun MangaReaderScreen(
                  .getOrDefault(ReaderFitMode.FIT_SCREEN)
          )
      }
+     var rotationDegrees by remember(appSettings.readerRotationDegrees) {
+         mutableStateOf(appSettings.readerRotationDegrees)
+     }
      val focusRequester = remember { FocusRequester() }
     val platformContext = LocalPlatformContext.current
     val webtoonScrollState = rememberLazyListState()
@@ -565,22 +568,8 @@ fun MangaReaderScreen(
         modifier = Modifier.fillMaxSize().background(bgOption.color).focusRequester(focusRequester).focusable()
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown) {
+                    val altFsKey = if (appSettings.shortcutAltFullscreen.equals("F", ignoreCase = true)) Key.F else Key.Unknown
                     when {
-                        event.key == Key.Escape -> {
-                            if (!isFullscreen) {
-                                showControls = !showControls
-                                if (showControls) hudInteractionTick++
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                        event.key == Key.H -> {
-                            showControls = !showControls
-                            if (showControls) hudInteractionTick++
-                            true
-                        }
-
                         event.key == Key.Escape -> {
                             if (isFullscreen) {
                                 onToggleFullscreen()
@@ -590,34 +579,63 @@ fun MangaReaderScreen(
                             }
                             true
                         }
-
+                        event.key == Key.F11 || (altFsKey != Key.Unknown && event.key == altFsKey && !event.isCtrlPressed) -> {
+                            onToggleFullscreen()
+                            true
+                        }
+                        event.key == Key.H -> {
+                            showControls = !showControls
+                            if (showControls) hudInteractionTick++
+                            true
+                        }
+                        event.key == Key.MoveHome && pages.isNotEmpty() -> {
+                            if (readerMode == ReaderMode.WEBTOON) {
+                                scope.launch { webtoonScrollState.scrollToItem(0) }
+                            } else {
+                                currentPageIndex = 0
+                                zoomScale = 1f
+                                panOffset = Offset.Zero
+                            }
+                            true
+                        }
+                        event.key == Key.MoveEnd && pages.isNotEmpty() -> {
+                            if (readerMode == ReaderMode.WEBTOON) {
+                                scope.launch { webtoonScrollState.scrollToItem(pages.lastIndex) }
+                            } else {
+                                currentPageIndex = pages.lastIndex
+                                zoomScale = 1f
+                                panOffset = Offset.Zero
+                            }
+                            true
+                        }
                         event.isCtrlPressed && (event.key == Key.Equals || event.key == Key.NumPadAdd) -> {
                             updateZoom(zoomScale + 0.25f)
                             true
                         }
-
                         event.isCtrlPressed && (event.key == Key.Minus || event.key == Key.NumPadSubtract) -> {
                             updateZoom(zoomScale - 0.25f)
                             true
                         }
-
                         event.isCtrlPressed && event.key == Key.Zero -> {
                             updateZoom(1f)
                             true
                         }
-
-                        readerMode != ReaderMode.WEBTOON && pages.isNotEmpty() && event.key == Key.Spacebar -> {
-                            goNextPage()
+                        appSettings.shortcutSpaceNext && pages.isNotEmpty() && event.key == Key.Spacebar -> {
+                            if (readerMode == ReaderMode.WEBTOON) {
+                                scope.launch { webtoonScrollState.scrollBy(420f) }
+                            } else {
+                                goNextPage()
+                            }
                             true
                         }
-
-                        readerMode != ReaderMode.WEBTOON && pages.isNotEmpty() && event.key == Key.DirectionRight -> {
-                            if (isRightToLeft) goPrevPage() else goNextPage()
+                        readerMode != ReaderMode.WEBTOON && pages.isNotEmpty() && (event.key == Key.DirectionRight || event.key == Key.PageDown) -> {
+                            if (event.key == Key.PageDown) goNextPage()
+                            else if (isRightToLeft) goPrevPage() else goNextPage()
                             true
                         }
-
-                        readerMode != ReaderMode.WEBTOON && pages.isNotEmpty() && event.key == Key.DirectionLeft -> {
-                            if (isRightToLeft) goNextPage() else goPrevPage()
+                        readerMode != ReaderMode.WEBTOON && pages.isNotEmpty() && (event.key == Key.DirectionLeft || event.key == Key.PageUp) -> {
+                            if (event.key == Key.PageUp) goPrevPage()
+                            else if (isRightToLeft) goNextPage() else goPrevPage()
                             true
                         }
                         event.key == Key.N && nextChapterIndex in effectiveChapters.indices -> {
@@ -924,6 +942,7 @@ fun MangaReaderScreen(
                                         scaleY = zoomScale
                                         translationX = panOffset.x
                                         translationY = panOffset.y
+                                        rotationZ = rotationDegrees.toFloat()
                                     }
                                 }
                             )
@@ -941,6 +960,7 @@ fun MangaReaderScreen(
                                     scaleY = zoomScale
                                     translationX = panOffset.x
                                     translationY = panOffset.y
+                                    rotationZ = rotationDegrees.toFloat()
                                 },
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
@@ -1072,6 +1092,38 @@ fun MangaReaderScreen(
                     label = { Text(if (isPanelModeActive) "Panel View: ON" else "Panel View") }
                 )
 
+                val activePageForBm = when (readerMode) {
+                    ReaderMode.WEBTOON -> webtoonCurrentIndex
+                    ReaderMode.HORIZONTAL_STRIP -> horizontalCurrentIndex
+                    else -> currentPageIndex
+                }
+                var isBookmarked by remember(manga.id, currentChapter.id, activePageForBm) {
+                    mutableStateOf(userStore.isPageBookmarked(manga.id, currentChapter.id, activePageForBm))
+                }
+                IconButton(
+                    onClick = {
+                        hudInteractionTick++
+                        isBookmarked = userStore.toggleBookmark(manga, source, currentChapter, activePageForBm)
+                    }
+                ) {
+                    Icon(
+                        imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                        contentDescription = if (isBookmarked) "Remove Page Bookmark" else "Bookmark This Page",
+                        tint = if (isBookmarked) MaterialTheme.colorScheme.primary else Color.White
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        hudInteractionTick++
+                        rotationDegrees = (rotationDegrees + 90) % 360
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.RotateRight,
+                        contentDescription = "Rotate 90°",
+                        tint = Color.White
+                    )
+                }
                 OutlinedButton(
                     onClick = {
                         hudInteractionTick++

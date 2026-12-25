@@ -112,8 +112,19 @@ import kotlin.math.pow
 import kotlin.time.Duration.Companion.milliseconds
 
 
-internal enum class AppTab {
-    HISTORY, FAVORITES, UPDATES, BROWSE, DOWNLOADS, STATISTICS, SETTINGS
+internal enum class AppTab(val title: String) {
+    HOME("Home"),
+    BROWSE("Browse"),
+    SOURCES("Sources"),
+    FAVORITES("Library"),
+    CATEGORIES("Categories"),
+    UPDATES("Updates"),
+    DOWNLOADS("Downloads"),
+    HISTORY("History"),
+    BOOKMARKS("Bookmarks"),
+    TRACKERS("Trackers"),
+    STATISTICS("Statistics"),
+    SETTINGS("Settings")
 }
 
 
@@ -136,6 +147,7 @@ internal enum class ReaderBackgroundOption(val label: String, val color: Color) 
 internal enum class ReaderFitMode(val label: String, val contentScale: ContentScale) {
     FIT_SCREEN("Fit Screen", ContentScale.Fit),
     FIT_WIDTH("Fit Width", ContentScale.FillWidth),
+    FIT_HEIGHT("Fit Height", ContentScale.FillHeight),
     ORIGINAL("Original Size", ContentScale.None)
 }
 
@@ -159,7 +171,8 @@ internal enum class SettingsSubScreen(
     SOURCES("Sources & Parsers", "Manage sources, browse catalog, enable all, and auto-updates", Icons.Rounded.Extension),
     UPDATES("Updates & Notifications", "Auto-update schedule, Windows alerts, and manual check", Icons.Rounded.Notifications),
     DOWNLOADS("Downloads & Storage", "Offline folder location, image cache size, and storage cleanup", Icons.Rounded.Folder),
-    PERFORMANCE("Performance & Search", "Parallel page preloading and global search scope", Icons.Rounded.Speed),
+    PERFORMANCE("Performance & Search", "Performance profiles, page preloading, and global search scope", Icons.Rounded.Speed),
+    SHORTCUTS("Keyboard Shortcuts", "Customize reader and navigation hotkeys", Icons.Rounded.Keyboard),
     NETWORK("Network & Proxy", "HTTP/SOCKS proxy, DNS-over-HTTPS, and image optimization proxy", Icons.Rounded.VpnLock),
     BACKUP("Backup & Data", "Export or restore desktop/Android backups and clear history", Icons.Rounded.Backup),
     ABOUT("About Kotatsu Desktop", "Version info, GitHub repository, system specs, and feedback", Icons.Rounded.Info),

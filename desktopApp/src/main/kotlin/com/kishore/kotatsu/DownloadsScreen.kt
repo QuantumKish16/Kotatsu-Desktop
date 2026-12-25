@@ -131,6 +131,14 @@ fun DownloadsScreen(
     val completedDownloads = remember(tasksMap, refreshTick) {
         downloadManager.getAllDownloadedManga(userStore)
     }
+    val storageBytes = remember(tasksMap, refreshTick) {
+        downloadManager.calculateStorageUsageBytes()
+    }
+    val downloadHistory = remember(tasksMap, refreshTick) {
+        userStore.getDownloadHistory()
+    }
+    var showHistory by remember { mutableStateOf(false) }
+    var actionBanner by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = Modifier
@@ -139,7 +147,115 @@ fun DownloadsScreen(
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Text("Downloads", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text("Downloads & Offline Library", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                val mb = storageBytes / (1024.0 * 1024.0)
+                Text(
+                    text = "${completedDownloads.size} offline series • ${"%.1f".format(mb)} MB used • ${downloadManager.defaultDownloadsDir.absolutePath}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        val dialog = FileDialog(null as Frame?, "Import CBZ / ZIP Archive", FileDialog.LOAD)
+                        dialog.setFilenameFilter { _, name ->
+                            name.endsWith(".cbz", ignoreCase = true) || name.endsWith(".zip", ignoreCase = true)
+                        }
+                        dialog.isVisible = true
+                        val dir = dialog.directory
+                        val file = dialog.file
+                        if (dir != null && file != null) {
+                            downloadManager.importCbzArchive(File(dir, file), userStore)
+                                .onSuccess { imported ->
+                                    actionBanner = "Imported \"${imported.title}\" to offline library."
+                                    refreshTick++
+                                }
+                                .onFailure { err ->
+                                    actionBanner = "Import failed: ${err.message}"
+                                }
+                        }
+                    },
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Icon(Icons.Rounded.Archive, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Import CBZ/ZIP")
+                }
+                OutlinedButton(
+                    onClick = {
+                        val cleaned = downloadManager.verifyAndCleanCorruptedDownloads()
+                        actionBanner = if (cleaned > 0) "Cleaned $cleaned incomplete/corrupted chapter(s)." else "All downloaded chapters verified healthy."
+                        refreshTick++
+                    },
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Icon(Icons.Rounded.Verified, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Verify")
+                }
+                FilterChip(
+                    selected = showHistory,
+                    onClick = { showHistory = !showHistory },
+                    label = { Text("History (${downloadHistory.size})") }
+                )
+            }
+        }
+
+        actionBanner?.let { msg ->
+            Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                    TextButton(onClick = { actionBanner = null }) { Text("Dismiss") }
+                }
+            }
+        }
+
+        if (showHistory) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Download History", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                if (downloadHistory.isNotEmpty()) {
+                    TextButton(onClick = { userStore.clearDownloadHistory(); refreshTick++ }) { Text("Clear History") }
+                }
+            }
+            if (downloadHistory.isEmpty()) {
+                Text("No download history yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                downloadHistory.take(20).forEach { entry ->
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(entry.mangaTitle, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    "${entry.chaptersCount} ch • ${"%.2f".format(entry.totalBytes / (1024.0 * 1024.0))} MB • ${entry.status}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (entry.status == "FAILED") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         // 1. In Progress & Recent Errors Section
         if (activeAndErroredTasks.isNotEmpty()) {
@@ -208,8 +324,11 @@ fun DownloadsScreen(
                                             )
                                         }
                                         else -> {
+                                            val speedKb = task.speedBytesPerSec / 1024.0
+                                            val speedLabel = if (speedKb >= 1024.0) "${"%.1f".format(speedKb / 1024.0)} MB/s" else "${"%.0f".format(speedKb)} KB/s"
+                                            val dlMb = task.bytesDownloaded / (1024.0 * 1024.0)
                                             Text(
-                                                text = "Downloading ${task.currentChapterTitle} (${task.completedChapters}/${task.totalChaptersToDownload} ch)...",
+                                                text = "Downloading ${task.currentChapterTitle} (${task.completedChapters}/${task.totalChaptersToDownload} ch) • ${"%.1f".format(dlMb)} MB • $speedLabel",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.secondary,
                                                 maxLines = 1,
@@ -425,6 +544,17 @@ fun DownloadsScreen(
                                     openFolderCrossPlatform(folder)
                                 }
                                 showMenu = false
+                            }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Rounded.Archive, contentDescription = null) },
+                            text = { Text("Export as CBZ") },
+                            onClick = {
+                                showMenu = false
+                                val targetDir = File(System.getProperty("user.home"), "Downloads").apply { mkdirs() }
+                                downloadManager.exportMangaToCbz(summary.mangaId, summary.mangaTitle, targetDir)
+                                    .onSuccess { out -> actionBanner = "Exported to ${out.absolutePath}" }
+                                    .onFailure { err -> actionBanner = "Export failed: ${err.message}" }
                             }
                         )
 

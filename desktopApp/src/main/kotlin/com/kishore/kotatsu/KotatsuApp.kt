@@ -133,18 +133,32 @@ fun KotatsuApp(
     ) {
         preloadedService.applyNetworkSettings(appSettings)
     }
-    val downloadManager = remember { ChapterDownloadManager(preloadedService) }
+    val downloadManager = remember { ChapterDownloadManager(preloadedService, userStore) }
+    LaunchedEffect(appSettings.customDownloadDir, appSettings.maxConcurrentDownloads) {
+        downloadManager.configure(appSettings.customDownloadDir, appSettings.maxConcurrentDownloads)
+    }
+    LaunchedEffect(Unit) {
+        downloadManager.restorePersistedQueue()
+    }
+    val downloadTasks by downloadManager.tasks.collectAsState()
 
     val panelModelManager = remember {
         PanelModelManager(File(System.getProperty("user.home"), ".kotatsu-desktop"))
     }
 
-
-
-    // History is now the default first page
-    var activeTab by remember { mutableStateOf(AppTab.HISTORY) }
+    var activeTab by remember {
+        mutableStateOf(
+            runCatching { AppTab.valueOf(appSettings.lastActiveTab) }.getOrDefault(AppTab.HOME)
+        )
+    }
+    LaunchedEffect(activeTab) {
+        if (appSettings.lastActiveTab != activeTab.name) {
+            onSettingsChanged(appSettings.copy(lastActiveTab = activeTab.name))
+        }
+    }
     var favoritesList by remember { mutableStateOf(userStore.getFavorites()) }
     var historyList by remember { mutableStateOf(userStore.getHistory()) }
+    var bookmarksList by remember { mutableStateOf(userStore.getBookmarks()) }
     var showFeedbackDialog by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -155,6 +169,7 @@ fun KotatsuApp(
     fun refreshUserData() {
         favoritesList = userStore.getFavorites()
         historyList = userStore.getHistory()
+        bookmarksList = userStore.getBookmarks()
     }
 
     var updateBannerText by remember { mutableStateOf<String?>(null) }
@@ -433,119 +448,206 @@ fun KotatsuApp(
 
 
         else -> {
-            Row(modifier = Modifier.fillMaxSize()) {
-                // Sleek Left Navigation Rail (like your screenshot!)
-                NavigationRail(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxHeight()
-                ) {
-                    Spacer(modifier = Modifier.height(12.dp))
+            val isCollapsed = appSettings.sidebarCollapsed
+            val unreadFeedCount = remember(favoritesList, historyList) {
+                userStore.getUpdateFeed().size
+            }
+            val activeDownloadCount = remember(downloadTasks) {
+                downloadTasks.values.count {
+                    it.status == DownloadTaskStatus.DOWNLOADING || it.status == DownloadTaskStatus.QUEUED
+                }
+            }
 
-                    NavigationRailItem(
-                        selected = activeTab == AppTab.HISTORY,
-                        onClick = {
-                            refreshUserData()
-                            activeTab = AppTab.HISTORY
-                        },
-                        icon = { Icon(Icons.Rounded.History, contentDescription = "History") },
-                        label = { Text("History") },
-                        alwaysShowLabel = false
-                    )
+            fun openSavedManga(saved: SavedManga) {
+                val manga = saved.toKotatsuManga()
+                val src = runCatching { MangaParserSource.valueOf(saved.sourceName) }.getOrNull()
+                if (manga != null && src != null) {
+                    selectedMangaPair = manga to src
+                }
+            }
 
-                    NavigationRailItem(
-                        selected = activeTab == AppTab.FAVORITES, onClick = {
-                            refreshUserData()
-                            activeTab = AppTab.FAVORITES
-                        }, icon = {
-                            Icon(
-                                if (activeTab == AppTab.FAVORITES) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
-                                contentDescription = "Favorites"
-                            )
-                        }, label = { Text("Favorites") }, alwaysShowLabel = false
-                    )
-
-                    val unreadFeedCount = remember(favoritesList, historyList) {
-                        userStore.getUpdateFeed().size
+            fun openBookmarkInReader(bm: PageBookmark) {
+                val saved = favoritesList.find { it.id == bm.mangaId }
+                    ?: historyList.find { it.manga.id == bm.mangaId }?.manga
+                val src = runCatching { MangaParserSource.valueOf(bm.sourceName) }.getOrNull() ?: return
+                val baseManga = saved?.toKotatsuManga() ?: Manga(
+                    id = bm.mangaId,
+                    title = bm.mangaTitle,
+                    altTitles = emptySet(),
+                    url = bm.publicUrl,
+                    publicUrl = bm.publicUrl,
+                    rating = -1f,
+                    contentRating = null,
+                    coverUrl = bm.coverUrl,
+                    largeCoverUrl = bm.coverUrl,
+                    tags = emptySet(),
+                    state = null,
+                    authors = emptySet(),
+                    source = src
+                )
+                appScope.launch {
+                    val cached = userStore.getCachedDetails(bm.mangaId)?.chapters?.mapNotNull { it.toKotatsuChapter() }.orEmpty()
+                    val chapters = if (cached.isNotEmpty()) cached else {
+                        runCatching { preloadedService.getMangaDetails(src, baseManga).chapters.orEmpty() }.getOrDefault(emptyList())
                     }
-                    NavigationRailItem(
-                        selected = activeTab == AppTab.UPDATES,
-                        onClick = {
-                            refreshUserData()
-                            activeTab = AppTab.UPDATES
-                        },
-                        icon = {
-                            BadgedBox(
-                                badge = {
-                                    if (unreadFeedCount > 0) {
-                                        Badge { Text(if (unreadFeedCount > 99) "99+" else "$unreadFeedCount") }
-                                    }
+                    val chIdx = chapters.indexOfFirst { it.id == bm.chapterId }.coerceAtLeast(0)
+                    if (chapters.isNotEmpty()) {
+                        selectedMangaPair = baseManga to src
+                        initialReaderPage = bm.pageIndex
+                        readerState = Triple(baseManga, chapters, chIdx)
+                    } else {
+                        selectedMangaPair = baseManga to src
+                    }
+                }
+            }
+
+            Row(modifier = Modifier.fillMaxSize()) {
+                // Collapsible Desktop Left Sidebar (Fluent-inspired)
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.width(if (isCollapsed) 64.dp else 208.dp).fillMaxHeight()
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(vertical = 8.dp, horizontal = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                            horizontalArrangement = if (isCollapsed) Arrangement.Center else Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (!isCollapsed) {
+                                Text(
+                                    "Kotatsu",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            IconButton(
+                                modifier = Modifier.size(32.dp),
+                                onClick = {
+                                    onSettingsChanged(appSettings.copy(sidebarCollapsed = !isCollapsed))
                                 }
                             ) {
-                                Icon(Icons.Rounded.Notifications, contentDescription = "Updates")
+                                Icon(
+                                    if (isCollapsed) Icons.AutoMirrored.Rounded.MenuOpen else Icons.Rounded.Menu,
+                                    contentDescription = "Toggle Sidebar",
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
-                        },
-                        label = { Text("Updates") },
-                        alwaysShowLabel = false
-                    )
+                        }
 
-                    NavigationRailItem(
-                        selected = activeTab == AppTab.BROWSE,
-                        onClick = { activeTab = AppTab.BROWSE },
-                        icon = { Icon(Icons.Rounded.Explore, contentDescription = "Browse") },
-                        label = { Text("Browse") },
-                        alwaysShowLabel = false
-                    )
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = 4.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                        )
 
-                    NavigationRailItem(
-                        selected = activeTab == AppTab.DOWNLOADS,
-                        onClick = { activeTab = AppTab.DOWNLOADS },
-                        icon = { Icon(Icons.Rounded.Download, contentDescription = "Downloads") },
-                        label = { Text("Downloads") },
-                        alwaysShowLabel = false
-                    )
+                        @Composable
+                        fun SidebarItem(
+                            tab: AppTab,
+                            label: String,
+                            icon: androidx.compose.ui.graphics.vector.ImageVector,
+                            badgeCount: Int = 0
+                        ) {
+                            val selected = activeTab == tab
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        refreshUserData()
+                                        activeTab = tab
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(
+                                        horizontal = if (isCollapsed) 0.dp else 10.dp,
+                                        vertical = 8.dp
+                                    ),
+                                    horizontalArrangement = if (isCollapsed) Arrangement.Center else Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    BadgedBox(
+                                        badge = {
+                                            if (badgeCount > 0) {
+                                                Badge { Text(if (badgeCount > 99) "99+" else "$badgeCount") }
+                                            }
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = label,
+                                            tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    if (!isCollapsed) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
 
+                        Column(
+                            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            SidebarItem(AppTab.HOME, "Home", Icons.Rounded.Home)
+                            SidebarItem(AppTab.BROWSE, "Browse", Icons.Rounded.Explore)
+                            SidebarItem(AppTab.SOURCES, "Sources", Icons.Rounded.Extension)
+                            SidebarItem(AppTab.FAVORITES, "Library", Icons.Rounded.CollectionsBookmark)
+                            SidebarItem(AppTab.CATEGORIES, "Categories", Icons.Rounded.Label)
+                            SidebarItem(AppTab.UPDATES, "Updates", Icons.Rounded.Notifications, badgeCount = unreadFeedCount)
+                            SidebarItem(AppTab.DOWNLOADS, "Downloads", Icons.Rounded.Download, badgeCount = activeDownloadCount)
+                            SidebarItem(AppTab.HISTORY, "History", Icons.Rounded.History)
+                            SidebarItem(AppTab.BOOKMARKS, "Bookmarks", Icons.Rounded.Bookmark)
+                            SidebarItem(AppTab.TRACKERS, "Trackers", Icons.Rounded.Sync)
+                            SidebarItem(AppTab.STATISTICS, "Statistics", Icons.Rounded.BarChart)
+                        }
 
-                    NavigationRailItem(
-                        selected = activeTab == AppTab.STATISTICS,
-                        onClick = {
-                            refreshUserData()
-                            activeTab = AppTab.STATISTICS
-                        },
-                        icon = { Icon(Icons.Rounded.BarChart, contentDescription = "Statistics") },
-                        label = { Text("Stats") },
-                        alwaysShowLabel = false
-                    )
-
-                    Spacer(modifier = Modifier.weight(1f))
-
-                    // Pinned at the bottom just like the gear icon in your screenshot!
-                    NavigationRailItem(
-                        selected = activeTab == AppTab.SETTINGS,
-                        onClick = { activeTab = AppTab.SETTINGS },
-                        icon = { Icon(Icons.Outlined.Settings, contentDescription = "Settings") },
-                        label = { Text("Settings") },
-                        alwaysShowLabel = false
-                    )
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = 4.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+                        )
+                        SidebarItem(AppTab.SETTINGS, "Settings", Icons.Outlined.Settings)
+                    }
                 }
 
-                // Right Side: Clean Top Search Bar + Active Screen Content
+                VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                // Right Side: Desktop Top Toolbar + Active Screen Content
                 Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    Surface(tonalElevation = 1.dp) {
+                    Surface(color = MaterialTheme.colorScheme.surface) {
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            Text(
+                                text = activeTab.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.widthIn(min = 90.dp)
+                            )
+
                             OutlinedTextField(
                                 value = globalSearchQuery,
                                 onValueChange = { globalSearchQuery = it },
                                 placeholder = { Text("Search manga across sources...") },
-                                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                 singleLine = true,
-                                shape = RoundedCornerShape(24.dp),
+                                shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier.weight(1f).onPreviewKeyEvent { event ->
                                     if (event.type == KeyEventType.KeyDown && event.key == Key.Enter) {
                                         activeTab = AppTab.BROWSE
@@ -554,7 +656,53 @@ fun KotatsuApp(
                                     } else {
                                         false
                                     }
-                                })
+                                }
+                            )
+
+                            if (activeDownloadCount > 0) {
+                                FilledTonalButton(
+                                    onClick = { activeTab = AppTab.DOWNLOADS },
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("$activeDownloadCount", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+
+                            IconButton(onClick = { activeTab = AppTab.UPDATES }) {
+                                BadgedBox(badge = {
+                                    if (unreadFeedCount > 0) {
+                                        Badge { Text("$unreadFeedCount") }
+                                    }
+                                }) {
+                                    Icon(Icons.Rounded.NotificationsNone, contentDescription = "Updates")
+                                }
+                            }
+
+                            IconButton(onClick = {
+                                val nextMode = when (appSettings.appThemeMode) {
+                                    "DARK" -> "LIGHT"
+                                    "LIGHT" -> "SYSTEM"
+                                    else -> "DARK"
+                                }
+                                onSettingsChanged(
+                                    appSettings.copy(
+                                        appThemeMode = nextMode,
+                                        darkTheme = nextMode != "LIGHT"
+                                    )
+                                )
+                            }) {
+                                Icon(
+                                    imageVector = when (appSettings.appThemeMode) {
+                                        "LIGHT" -> Icons.Rounded.LightMode
+                                        "SYSTEM" -> Icons.Rounded.BrightnessAuto
+                                        else -> Icons.Rounded.DarkMode
+                                    },
+                                    contentDescription = "Cycle Theme"
+                                )
+                            }
 
                             if (appSettings.incognitoMode) {
                                 AssistChip(
@@ -566,10 +714,10 @@ fun KotatsuApp(
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp)
                                         )
-                                    })
+                                    }
+                                )
                             }
 
-                            // Clean 3-Dot Vector Icon Button
                             Box {
                                 IconButton(onClick = { menuExpanded = true }) {
                                     Icon(Icons.Rounded.MoreVert, contentDescription = "More options")
@@ -593,14 +741,14 @@ fun KotatsuApp(
                                             menuExpanded = false
                                         }
                                     )
-
                                     DropdownMenuItem(
                                         leadingIcon = { Icon(Icons.Rounded.VisibilityOff, contentDescription = null) },
                                         text = { Text(if (appSettings.incognitoMode) "Incognito: ON" else "Incognito: OFF") },
                                         onClick = {
                                             onSettingsChanged(appSettings.copy(incognitoMode = !appSettings.incognitoMode))
                                             menuExpanded = false
-                                        })
+                                        }
+                                    )
                                     DropdownMenuItem(
                                         leadingIcon = {
                                             Icon(
@@ -612,7 +760,8 @@ fun KotatsuApp(
                                         onClick = {
                                             onSettingsChanged(appSettings.copy(compactGrid = !appSettings.compactGrid))
                                             menuExpanded = false
-                                        })
+                                        }
+                                    )
                                     DropdownMenuItem(
                                         leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null) },
                                         text = { Text("Clear History") },
@@ -620,7 +769,8 @@ fun KotatsuApp(
                                             userStore.clearHistory()
                                             refreshUserData()
                                             menuExpanded = false
-                                        })
+                                        }
+                                    )
                                     DropdownMenuItem(
                                         leadingIcon = { Icon(Icons.Rounded.BugReport, contentDescription = null) },
                                         text = { Text("Send Feedback / Report Bug") },
@@ -629,11 +779,11 @@ fun KotatsuApp(
                                             showFeedbackDialog = true
                                         }
                                     )
-
                                 }
                             }
                         }
                     }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
 
                     updateBannerText?.let { msg ->
                         Surface(
@@ -664,6 +814,62 @@ fun KotatsuApp(
 
                     // Active Tab Screen
                     when (activeTab) {
+                        AppTab.HOME -> HomeScreen(
+                            favoritesList = favoritesList,
+                            historyList = historyList,
+                            bookmarks = bookmarksList,
+                            updateFeed = userStore.getUpdateFeed(),
+                            downloadTasks = downloadTasks,
+                            service = preloadedService,
+                            appSettings = appSettings,
+                            onSettingsChanged = onSettingsChanged,
+                            onOpenSavedManga = { openSavedManga(it) },
+                            onResumeHistory = { entry -> openSavedManga(entry.manga) },
+                            onOpenBookmark = { bm -> openBookmarkInReader(bm) },
+                            onOpenManga = { manga, src -> selectedMangaPair = manga to src },
+                            onOpenSource = { src ->
+                                lockedSource = src
+                                activeTab = AppTab.BROWSE
+                            },
+                            onNavigateTab = { activeTab = it }
+                        )
+
+                        AppTab.SOURCES -> SourcesScreen(
+                            service = preloadedService,
+                            appSettings = appSettings,
+                            onSettingsChanged = onSettingsChanged,
+                            onOpenSource = { src ->
+                                lockedSource = src
+                                activeTab = AppTab.BROWSE
+                            }
+                        )
+
+                        AppTab.CATEGORIES -> CategoriesScreen(
+                            userStore = userStore,
+                            favoritesList = favoritesList,
+                            onDataChanged = { refreshUserData() },
+                            onOpenLibrary = { activeTab = AppTab.FAVORITES }
+                        )
+
+                        AppTab.BOOKMARKS -> BookmarksScreen(
+                            bookmarks = bookmarksList,
+                            onOpenBookmark = { bm -> openBookmarkInReader(bm) },
+                            onDeleteBookmark = { id ->
+                                userStore.removeBookmark(id)
+                                refreshUserData()
+                            }
+                        )
+
+                        AppTab.TRACKERS -> TrackersScreen(
+                            userStore = userStore,
+                            favoritesList = favoritesList,
+                            historyList = historyList,
+                            appSettings = appSettings,
+                            onSettingsChanged = onSettingsChanged,
+                            onOpenSavedManga = { openSavedManga(it) },
+                            onOpenTrackerSettings = { activeTab = AppTab.SETTINGS }
+                        )
+
                         AppTab.HISTORY -> ReadingHistoryScreen(
                             history = historyList,
                             isCompactGrid = appSettings.compactGrid,
