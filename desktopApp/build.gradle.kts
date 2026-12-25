@@ -11,7 +11,7 @@ dependencies {
 
     implementation(compose.desktop.currentOs)
 
-    implementation("org.jetbrains.compose.material3:material3:1.9.0")
+    implementation("org.jetbrains.compose.material3:material3:1.13.0")
     implementation(libs.kotlinx.coroutinesSwing)
 
     implementation(libs.compose.uiToolingPreview)
@@ -31,7 +31,7 @@ dependencies {
 
 configurations.matching { it.name.contains("proguard", ignoreCase = true) }.all {
     resolutionStrategy {
-        force("org.jetbrains.kotlin:kotlin-metadata-jvm:2.4.0")
+        force("org.jetbrains.kotlin:kotlin-metadata-jvm:2.5.0")
     }
 }
 
