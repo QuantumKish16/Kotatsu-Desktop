@@ -46,7 +46,7 @@ jobs:
 
       - name: Cache Flatpak Runtimes
         id: flatpak-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.local/share/flatpak
           key: flatpak-freedesktop-25.08-${{ hashFiles('flatpak/io.github.quantumkish16.KotatsuDesktop.yml') }}
