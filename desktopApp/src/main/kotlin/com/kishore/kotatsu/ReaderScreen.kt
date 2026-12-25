@@ -152,16 +152,16 @@ fun MangaReaderScreen(
 
      val currentChapter = effectiveChapters.getOrNull(effectiveChapterIndex) ?: return
     // Detect whether this source's chapter list is ordered newest-first (Ch 100 -> Ch 1) or oldest-first (Ch 1 -> Ch 100)
-    val isNewestFirst = remember(chapters) {
-        if (chapters.size < 2) false
-        else {
-            val firstNum = extractChapterNumber(chapters.first().number, chapters.first().title)
-            val lastNum = extractChapterNumber(chapters.last().number, chapters.last().title)
-            firstNum > lastNum
-        }
-    }
-    val nextChapterIndex = if (isNewestFirst) currentChapterIndex - 1 else currentChapterIndex + 1
-    val prevChapterIndex = if (isNewestFirst) currentChapterIndex + 1 else currentChapterIndex - 1
+     val isNewestFirst = remember(effectiveChapters) {
+         if (effectiveChapters.size < 2) false
+         else {
+             val firstNum = extractChapterNumber(effectiveChapters.first().number, effectiveChapters.first().title)
+             val lastNum = extractChapterNumber(effectiveChapters.last().number, effectiveChapters.last().title)
+             firstNum > lastNum
+         }
+     }
+     val nextChapterIndex = if (isNewestFirst) effectiveChapterIndex - 1 else effectiveChapterIndex + 1
+     val prevChapterIndex = if (isNewestFirst) effectiveChapterIndex + 1 else effectiveChapterIndex - 1
      fun selectEffectiveChapter(effIdx: Int) {
          val targetChapter = effectiveChapters.getOrNull(effIdx) ?: return
          val originalIdx = chapters.indexOfFirst { it.id == targetChapter.id }
@@ -293,8 +293,8 @@ fun MangaReaderScreen(
          if (readerMode == ReaderMode.HORIZONTAL_STRIP) {
              if (horizontalCurrentIndex > 0) {
                  scope.launch { horizontalStripState.animateScrollToItem(horizontalCurrentIndex - 1) }
-             } else if (prevChapterIndex in chapters.indices) {
-                 onSelectChapterIndex(prevChapterIndex)
+             } else if (prevChapterIndex in effectiveChapters.indices) {
+                 selectEffectiveChapter(prevChapterIndex)
              }
              return
          }
@@ -304,8 +304,8 @@ fun MangaReaderScreen(
              currentPageIndex = prev
          } else if (currentPageIndex > 0) {
              currentPageIndex = 0
-         } else if (prevChapterIndex in chapters.indices) {
-             onSelectChapterIndex(prevChapterIndex)
+         } else if (prevChapterIndex in effectiveChapters.indices) {
+             selectEffectiveChapter(prevChapterIndex)
          }
      }
 
@@ -317,7 +317,8 @@ fun MangaReaderScreen(
     }
 
     var showChapterDetailsDialog by remember { mutableStateOf(false) }
-    var showReaderOptionsSheet by remember { mutableStateOf(false) }
+     var showChapterListDialog by remember { mutableStateOf(false) }
+     var showReaderOptionsSheet by remember { mutableStateOf(false) }
     var showColorCorrectionDialog by remember { mutableStateOf(false) }
     var autoScrollEnabled by remember { mutableStateOf(false) }
     var autoScrollSpeed by remember { mutableStateOf(3.5f) } // px per 16ms frame (~1.0x)
@@ -355,28 +356,30 @@ fun MangaReaderScreen(
 
 
 
-    LaunchedEffect(
-        showControls,
-        hudInteractionTick,
-        isLoading,
-        appSettings.hudAutoHideMillis,
-        showReaderOptionsSheet,
-        showColorCorrectionDialog,
-        showChapterDetailsDialog
-    ) {
-        if (
-            showControls &&
-            !isLoading &&
-            pages.isNotEmpty() &&
-            appSettings.hudAutoHideMillis > 0L &&
-            !showReaderOptionsSheet &&
-            !showColorCorrectionDialog &&
-            !showChapterDetailsDialog
-        ) {
-            delay(appSettings.hudAutoHideMillis.milliseconds)
-            showControls = false
-        }
-    }
+     LaunchedEffect(
+         showControls,
+         hudInteractionTick,
+         isLoading,
+         appSettings.hudAutoHideMillis,
+         showReaderOptionsSheet,
+         showColorCorrectionDialog,
+         showChapterDetailsDialog,
+         showChapterListDialog
+     ) {
+         if (
+             showControls &&
+             !isLoading &&
+             pages.isNotEmpty() &&
+             appSettings.hudAutoHideMillis > 0L &&
+             !showReaderOptionsSheet &&
+             !showColorCorrectionDialog &&
+             !showChapterDetailsDialog &&
+             !showChapterListDialog
+         ) {
+             delay(appSettings.hudAutoHideMillis.milliseconds)
+             showControls = false
+         }
+     }
 
 
     LaunchedEffect(showControls, readerMode) {
@@ -618,16 +621,13 @@ fun MangaReaderScreen(
                             true
                         }
                         event.key == Key.N && nextChapterIndex in effectiveChapters.indices -> {
-                            onSelectChapterIndex(nextChapterIndex)
+                            selectEffectiveChapter(nextChapterIndex)
                             true
                         }
                         event.key == Key.P && prevChapterIndex in effectiveChapters.indices -> {
-                            onSelectChapterIndex(prevChapterIndex)
+                            selectEffectiveChapter(prevChapterIndex)
                             true
                         }
-
-
-
                         else -> false
                     }
                 } else {
@@ -735,17 +735,18 @@ fun MangaReaderScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     if (prevChapter != null) {
-                                        OutlinedButton(onClick = { onSelectChapterIndex(prevChapterIndex) }) {
+                                        OutlinedButton(onClick = { selectEffectiveChapter(prevChapterIndex) }) {
                                             Text("← Prev Chapter", color = Color.White)
                                         }
                                     }
                                     if (nextChapter != null) {
                                         Button(
-                                            onClick = { onSelectChapterIndex(nextChapterIndex) }
+                                            onClick = { selectEffectiveChapter(nextChapterIndex) }
                                         ) {
                                             Text("Next: ${nextChapter.title ?: "Chapter ${nextChapter.number}"} →")
                                         }
-                                    } else {
+                                    }
+                                    else {
                                         OutlinedButton(onClick = onBack) {
                                             Text("Latest Chapter Reached • Back to List", color = Color.White)
                                         }
@@ -1079,18 +1080,17 @@ fun MangaReaderScreen(
                     Text(if (isFullscreen) "Exit Fullscreen (F11)" else "Fullscreen (F11)", color = Color.White)
                 }
                 OutlinedButton(
-                    onClick = { onSelectChapterIndex(prevChapterIndex) },
+                    onClick = { selectEffectiveChapter(prevChapterIndex) },
                     enabled = prevChapterIndex in effectiveChapters.indices
                 ) {
                     Text("Prev Ch", color = Color.White)
                 }
                 OutlinedButton(
-                    onClick = { onSelectChapterIndex(nextChapterIndex) },
-                    enabled = nextChapterIndex in chapters.indices
+                    onClick = { selectEffectiveChapter(nextChapterIndex) },
+                    enabled = nextChapterIndex in effectiveChapters.indices
                 ) {
                     Text("Next Ch", color = Color.White)
                 }
-
             }
         }
         AnimatedVisibility(
@@ -1150,6 +1150,19 @@ fun MangaReaderScreen(
                     modifier = Modifier.weight(1f)
                 )
 
+                // Chapter List Button right before the 3-Dot Menu Button
+                IconButton(
+                    onClick = {
+                        hudInteractionTick++
+                        showChapterListDialog = true
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ViewList,
+                        contentDescription = "Chapter List",
+                        tint = Color.White
+                    )
+                }
                 // 3-Dot Menu Button on the bottom right of the progress bar!
                 IconButton(
                     onClick = {
@@ -1501,6 +1514,94 @@ fun MangaReaderScreen(
                 }
             )
         }
+         if (showChapterListDialog) {
+             val chapterDialogListState = rememberLazyListState(
+                 initialFirstVisibleItemIndex = (effectiveChapterIndex - 2).coerceAtLeast(0)
+             )
+             AlertDialog(
+                 onDismissRequest = {
+                     showChapterListDialog = false
+                     hudInteractionTick++
+                 },
+                 title = {
+                     Column {
+                         Text("Chapters", fontWeight = FontWeight.Bold)
+                         Text(
+                             text = "${effectiveChapters.size} chapters" + (savedBranch?.let { " • $it" } ?: ""),
+                             style = MaterialTheme.typography.labelMedium,
+                             color = MaterialTheme.colorScheme.secondary
+                         )
+                     }
+                 },
+                 text = {
+                     Box(modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
+                         LazyColumn(
+                             state = chapterDialogListState,
+                             verticalArrangement = Arrangement.spacedBy(6.dp),
+                             modifier = Modifier.fillMaxWidth().padding(end = 12.dp)
+                         ) {
+                             items(effectiveChapters.size) { idx ->
+                                 val ch = effectiveChapters[idx]
+                                 val isCurrent = ch.id == currentChapter.id
+                                 Card(
+                                     colors = CardDefaults.cardColors(
+                                         containerColor = if (isCurrent) MaterialTheme.colorScheme.primaryContainer
+                                         else MaterialTheme.colorScheme.surfaceContainerHigh
+                                     ),
+                                     modifier = Modifier.fillMaxWidth().clickable {
+                                         showChapterListDialog = false
+                                         hudInteractionTick++
+                                         if (!isCurrent) {
+                                             selectEffectiveChapter(idx)
+                                         }
+                                     }
+                                 ) {
+                                     Row(
+                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                         verticalAlignment = Alignment.CenterVertically,
+                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                     ) {
+                                         Text(
+                                             text = ch.title ?: "Chapter ${ch.number}",
+                                             style = MaterialTheme.typography.bodyMedium,
+                                             fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                                             color = if (isCurrent) MaterialTheme.colorScheme.onPrimaryContainer
+                                             else MaterialTheme.colorScheme.onSurface,
+                                             maxLines = 1,
+                                             overflow = TextOverflow.Ellipsis,
+                                             modifier = Modifier.weight(1f)
+                                         )
+                                         if (isCurrent) {
+                                             Text(
+                                                 text = "Reading",
+                                                 style = MaterialTheme.typography.labelSmall,
+                                                 fontWeight = FontWeight.Bold,
+                                                 color = MaterialTheme.colorScheme.primary
+                                             )
+                                         }
+                                     }
+                                 }
+                             }
+                         }
+                         VerticalScrollbar(
+                             adapter = rememberScrollbarAdapter(chapterDialogListState),
+                             modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight()
+                         )
+                     }
+                 },
+                 confirmButton = {
+                     TextButton(
+                         onClick = {
+                             showChapterListDialog = false
+                             hudInteractionTick++
+                         }
+                     ) {
+                         Text("Close")
+                     }
+                 }
+             )
+         }
+
 
          pendingReaderScopePrompt?.let { pendingPrefs ->
              val currentBranch = userStore.getPerMangaReaderSettings(manga.id)?.selectedBranch
