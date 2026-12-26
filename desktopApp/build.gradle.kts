@@ -43,10 +43,11 @@ configurations.all {
             useVersion("2.4.21")
         }
         if (requested.group == "org.jetbrains.kotlin" && requested.name == "kotlin-metadata-jvm") {
-            useVersion("2.4.0")
+            useVersion("2.3.0")
         }
     }
 }
+
 
 
 tasks.withType<Jar> {
@@ -112,7 +113,7 @@ compose.desktop {
 val proguardKotlinMetadata by configurations.creating
 
 dependencies {
-    proguardKotlinMetadata("org.jetbrains.kotlin:kotlin-metadata-jvm:2.4.0")
+    proguardKotlinMetadata("org.jetbrains.kotlin:kotlin-metadata-jvm:2.3.0")
     proguardKotlinMetadata("org.jetbrains.kotlin:kotlin-stdlib:2.4.21")
 }
 
