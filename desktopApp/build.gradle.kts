@@ -1,5 +1,7 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
-
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 plugins {
     alias(libs.plugins.kotlinJvm)
@@ -56,8 +58,10 @@ compose.desktop {
         buildTypes.release.proguard {
             isEnabled.set(true)
             version.set("7.8.1")
+            optimize.set(false)
             configurationFiles.from(project.file("proguard-rules.pro"))
         }
+
         nativeDistributions {
             appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))
             targetFormats(
@@ -98,7 +102,7 @@ compose.desktop {
     }
 }
 
-val proguardKotlinMetadata by configurations.creating
+val proguardKotlinMetadata = configurations.create("proguardKotlinMetadata")
 
 dependencies {
     proguardKotlinMetadata("org.jetbrains.kotlin:kotlin-metadata-jvm:2.5.0")
@@ -116,7 +120,57 @@ tasks.matching { it.name.startsWith("proguard") && it.name.endsWith("Jars") }.co
         }
         fileCollection.setFrom(filtered + proguardKotlinMetadata.files)
     }
+
+    val appJarFile = tasks.named<Jar>("jar").flatMap { it.archiveFile }
+    val sharedJarFile = project(":shared").tasks.matching { it.name == "jvmJar" || it.name == "jar" }
+        .filterIsInstance<Jar>()
+        .first()
+        .archiveFile
+
+    doLast {
+        val originalEntries = mutableMapOf<String, ByteArray>()
+        listOf(appJarFile.get().asFile, sharedJarFile.get().asFile)
+            .filter { it.exists() }
+            .forEach { jarFile ->
+                ZipFile(jarFile).use { zip ->
+                    val entries = zip.entries()
+                    while (entries.hasMoreElements()) {
+                        val entry = entries.nextElement()
+                        if (!entry.isDirectory && entry.name.startsWith("com/kishore/kotatsu/")) {
+                            originalEntries[entry.name] = zip.getInputStream(entry).readBytes()
+                        }
+                    }
+                }
+            }
+
+        outputs.files.asFileTree.matching { include("**/*.jar") }.files.forEach { outJar ->
+            val hasAppClasses = ZipFile(outJar).use { zip ->
+                zip.getEntry("com/kishore/kotatsu/MainKt.class") != null
+            }
+            if (hasAppClasses) {
+                val tempJar = File(outJar.parentFile, "${outJar.name}.tmp")
+                ZipFile(outJar).use { inZip ->
+                    ZipOutputStream(tempJar.outputStream()).use { zos ->
+                        val entries = inZip.entries()
+                        while (entries.hasMoreElements()) {
+                            val entry = entries.nextElement()
+                            if (entry.name in originalEntries) continue
+                            zos.putNextEntry(ZipEntry(entry.name))
+                            if (!entry.isDirectory) {
+                                inZip.getInputStream(entry).copyTo(zos)
+                            }
+                            zos.closeEntry()
+                        }
+                        for ((name, bytes) in originalEntries) {
+                            zos.putNextEntry(ZipEntry(name))
+                            zos.write(bytes)
+                            zos.closeEntry()
+                        }
+                    }
+                }
+                outJar.delete()
+                tempJar.renameTo(outJar)
+            }
+        }
+    }
 }
-
-
-

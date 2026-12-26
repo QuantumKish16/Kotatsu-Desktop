@@ -9,6 +9,8 @@
 -keep class com.kishore.kotatsu.OnnxRuntimeEngineImpl$* { *; }
 -keep class com.kishore.kotatsu.ai.colorization.OnnxColorizationEngineImpl { *; }
 -keep class com.kishore.kotatsu.ai.colorization.OnnxColorizationEngineImpl$* { *; }
+-keep class com.kishore.kotatsu.ReaderScreenKt { *; }
+
 
 # 1. Keep App Entry Point (main.kt compiles to MainKt)
 -keep public class com.kishore.kotatsu.MainKt {
