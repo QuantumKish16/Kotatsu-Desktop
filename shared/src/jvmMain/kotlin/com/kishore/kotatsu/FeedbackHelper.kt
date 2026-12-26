@@ -20,7 +20,7 @@ enum class FeedbackCategory(
 }
 
 object FeedbackHelper {
-    private const val REPO_ISSUES_URL = "https://github.com/margacis2/Kotatsu-Desktop/issues/new"
+    private const val REPO_ISSUES_URL = "https://github.com/QuantumKish16/Kotatsu-Desktop/issues/new"
     const val APP_VERSION = "0.4.8"
 
     private val recentLogs = ArrayDeque<String>(25)
@@ -58,7 +58,7 @@ object FeedbackHelper {
 
         return buildString {
             appendLine("### Environment & Diagnostics")
-            appendLine("- **App Version:** Kotatsu-Redo (Fork) v$APP_VERSION")
+            appendLine("- **App Version:** Kotatsu Desktop v$APP_VERSION")
             appendLine("- **OS:** $osName $osVer ($osArch)")
             appendLine("- **Java Runtime:** $javaVer ($javaVendor)")
             if (appSettings != null) {

@@ -175,5 +175,5 @@ enum class SettingsSubScreen(
     SHORTCUTS("Keyboard Shortcuts", "Customize reader and navigation hotkeys", Icons.Rounded.Keyboard),
     NETWORK("Network & Proxy", "HTTP/SOCKS proxy, DNS-over-HTTPS, and image optimization proxy", Icons.Rounded.VpnLock),
     BACKUP("Backup & Data", "Export or restore desktop/Android backups and clear history", Icons.Rounded.Backup),
-    ABOUT("About Kotatsu-Redo (Fork)", "Version info, upstream credits, licenses, and repository", Icons.Rounded.Info),
+    ABOUT("About Kotatsu Desktop", "Version info, upstream credits, licenses, and repository", Icons.Rounded.Info),
 }

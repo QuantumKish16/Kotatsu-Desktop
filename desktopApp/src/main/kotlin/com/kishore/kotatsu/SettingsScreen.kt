@@ -2295,7 +2295,7 @@ fun SettingsScreen(
                             PreferenceSwitchRow(
                                 icon = Icons.Rounded.PowerSettingsNew,
                                 title = "Start minimized in tray on boot",
-                                subtitle = "Automatically launch Kotatsu-Redo (Fork) silently in the background on login",
+                                subtitle = "Automatically launch Kotatsu Desktop silently in the background on login",
                                 checked = appSettings.launchOnStartupMinimized,
                                 onCheckedChange = { enabled ->
                                     StartupManager.setAutoStartEnabled(enabled)
@@ -2973,7 +2973,7 @@ fun SettingsScreen(
                             PreferenceClickRow(
                                 icon = Icons.Rounded.DownloadForOffline,
                                 title = "Import backup (.json / .bk.zip)",
-                                subtitle = "Restore from Kotatsu-Redo (Fork) JSON or Kotatsu Android .bk.zip",
+                                subtitle = "Restore from Kotatsu Desktop JSON or Kotatsu Android .bk.zip",
                                 onClick = {
                                     val file = pickBackupFile(isSave = false, titleOverride = "Select Desktop (.json) or Android (.bk.zip) Backup")
                                     if (file != null) {
@@ -3185,13 +3185,13 @@ fun SettingsScreen(
                                 if (aboutIcon != null) {
                                     Image(
                                         painter = aboutIcon,
-                                        contentDescription = "Kotatsu-Redo (Fork)",
+                                        contentDescription = "Kotatsu Desktop",
                                         modifier = Modifier.size(60.dp).clip(RoundedCornerShape(14.dp))
                                     )
                                 }
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(
-                                        "Kotatsu-Redo (Fork)",
+                                        "Kotatsu Desktop",
                                         style = MaterialTheme.typography.headlineSmall,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -3330,18 +3330,18 @@ fun SettingsScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Button(
-                                    onClick = { openUrlCrossPlatform("https://github.com/margacis2/Kotatsu-Desktop") }
+                                    onClick = { openUrlCrossPlatform("https://github.com/QuantumKish16/Kotatsu-Desktop") }
                                 ) {
                                     Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("GitHub Repository")
                                 }
                                 FilledTonalButton(
-                                    onClick = { openUrlCrossPlatform("https://github.com/margacis2") }
+                                    onClick = { openUrlCrossPlatform("https://github.com/QuantumKish16") }
                                 ) {
                                     Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("GitHub Profile (github.com/margacis2)")
+                                    Text("GitHub Profile (github.com/QuantumKish16)")
                                 }
                                 OutlinedButton(
                                     onClick = { openUrlCrossPlatform("https://www.gnu.org/licenses/gpl-3.0.html") }
@@ -3391,7 +3391,7 @@ fun SettingsScreen(
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Text(
-                                        "Kotatsu-Redo (Fork) is licensed under GNU GPL v3.0, building upon Kotatsu-Redo (GPL-3.0) and its parser library kotatsu-parsers-redo (GPL-3.0).",
+                                        "Kotatsu Desktop is licensed under GNU GPL v3.0, building upon Kotatsu-Redo (GPL-3.0) and its parser library kotatsu-parsers-redo (GPL-3.0).",
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                     HorizontalDivider()

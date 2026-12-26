@@ -233,10 +233,10 @@ fun main(args: Array<String>) = application {
         Tray(
             state = trayState,
             icon = appIcon ?: fallbackTrayIcon,
-            tooltip = "Kotatsu-Redo (Fork) (Background Updates Active)",
+            tooltip = "Kotatsu Desktop (Background Updates Active)",
             onAction = { restoreMainWindow() },
             menu = {
-                Item("Open Kotatsu-Redo (Fork)", onClick = { restoreMainWindow() })
+                Item("Open Kotatsu Desktop", onClick = { restoreMainWindow() })
                 Separator()
                 Item("Quit Completely", onClick = {
                     exitApplication()
@@ -258,7 +258,7 @@ fun main(args: Array<String>) = application {
         state = windowState,
         undecorated = true,
         icon = appIcon,
-        title = "Kotatsu-Redo (Fork)",
+        title = "Kotatsu Desktop",
     ) {
         SideEffect { awtWindowRef = window }
         var availableAppUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
@@ -347,7 +347,7 @@ fun main(args: Array<String>) = application {
                 if (update != null && update.versionTag != appSettings.skippedAppVersion) {
                     availableAppUpdate = update
                     DesktopNotifier.notifyNewChapters(
-                        title = "Kotatsu-Redo (Fork) Update Available",
+                        title = "Kotatsu Desktop Update Available",
                         message = "${update.title} (${update.versionTag}) is ready to download!"
                     )
                 }
@@ -432,13 +432,13 @@ fun main(args: Array<String>) = application {
                                         if (appIcon != null) {
                                             Image(
                                                 painter = appIcon,
-                                                contentDescription = "Kotatsu-Redo (Fork) Logo",
+                                                contentDescription = "Kotatsu Desktop Logo",
                                                 modifier = Modifier.size(18.dp).clip(RoundedCornerShape(4.dp))
                                             )
                                         } else {
                                             Icon(
                                                 imageVector = Icons.AutoMirrored.Rounded.MenuBook,
-                                                contentDescription = "Kotatsu-Redo (Fork) Logo",
+                                                contentDescription = "Kotatsu Desktop Logo",
                                                 tint = MaterialTheme.colorScheme.primary,
                                                 modifier = Modifier.size(18.dp)
                                             )
@@ -453,7 +453,7 @@ fun main(args: Array<String>) = application {
                                         }
                                     }
                                     Text(
-                                        text = "Kotatsu-Redo (Fork)",
+                                        text = "Kotatsu Desktop",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.weight(1f)

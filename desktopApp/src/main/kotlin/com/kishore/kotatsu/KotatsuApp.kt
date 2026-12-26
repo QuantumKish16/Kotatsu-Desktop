@@ -665,7 +665,7 @@ fun KotatsuApp(
                         ) {
                             if (!isCollapsed) {
                                 Text(
-                                    "Kotatsu-Redo (Fork)",
+                                    "Kotatsu Desktop",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary,
@@ -949,7 +949,7 @@ fun KotatsuApp(
                                     )
                                     DropdownMenuItem(
                                         leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
-                                        text = { Text("About Kotatsu-Redo (Fork)") },
+                                        text = { Text("About Kotatsu Desktop") },
                                         onClick = {
                                             menuExpanded = false
                                             activeSettingsSubScreen = SettingsSubScreen.ABOUT

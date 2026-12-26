@@ -1,6 +1,6 @@
 # Android Reading Synchronization Compatibility
 
-Kotatsu-Redo (Fork) supports **two** synchronization modes with Kotatsu / Kotatsu-Redo on Android:
+Kotatsu Desktop supports **two** synchronization modes with Kotatsu / Kotatsu-Redo on Android:
 
 ## 1. Kotatsu Sync Server (Cloud / Self-Hosted `kotatsu-syncserver`)
 - Compatible with the official Kotatsu-Redo sync server (`https://kotatsuredo.app`) or any self-hosted `kotatsu-syncserver` instance.

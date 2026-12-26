@@ -418,7 +418,7 @@ class ColorizationService(
                         appendLine("  <Title>${escapeXml(chapterTitle)}</Title>")
                         if (chapterNumber >= 0f) appendLine("  <Number>$chapterNumber</Number>")
                         appendLine("  <PageCount>${pages.size}</PageCount>")
-                        appendLine("  <Notes>Colorized in Kotatsu-Redo (Fork) using ${escapeXml(spec.name)} (${escapeXml(settings.resolvedPreset().label)} / ${escapeXml(settings.style.label)})</Notes>")
+                        appendLine("  <Notes>Colorized in Kotatsu Desktop using ${escapeXml(spec.name)} (${escapeXml(settings.resolvedPreset().label)} / ${escapeXml(settings.style.label)})</Notes>")
                         appendLine("  <Web>${escapeXml(sourceName)}</Web>")
                         appendLine("</ComicInfo>")
                     }

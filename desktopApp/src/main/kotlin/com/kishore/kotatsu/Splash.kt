@@ -198,7 +198,7 @@ internal fun AppSplashScreen(
             if (appIcon != null) {
                 Image(
                     painter = appIcon,
-                    contentDescription = "Kotatsu-Redo (Fork) Logo",
+                    contentDescription = "Kotatsu Desktop Logo",
                     modifier = Modifier
                         .size(84.dp)
                         .clip(RoundedCornerShape(18.dp))
@@ -212,7 +212,7 @@ internal fun AppSplashScreen(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.MenuBook,
-                            contentDescription = "Kotatsu-Redo (Fork) Logo",
+                            contentDescription = "Kotatsu Desktop Logo",
                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.size(44.dp)
                         )
@@ -225,7 +225,7 @@ internal fun AppSplashScreen(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
-                    text = "Kotatsu-Redo (Fork)",
+                    text = "Kotatsu Desktop",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground
