@@ -25,7 +25,7 @@ data class AppReleaseInfo(
 )
 
 object AppUpdateChecker {
-    const val CURRENT_VERSION = "0.4.8"
+    const val CURRENT_VERSION = "0.4.6"
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -37,7 +37,7 @@ object AppUpdateChecker {
     private val latestReleaseUrl: HttpUrl = HttpUrl.Builder()
         .scheme("https")
         .host(listOf("api", "github", "com").joinToString("."))
-        .addPathSegments("repos/margacis2/Kotatsu-Desktop/releases/latest")
+        .addPathSegments("repos/QuantumKish16/Kotatsu-Desktop/releases/latest")
         .build()
 
     fun getBestDownloadUrl(release: AppReleaseInfo): String {
@@ -56,7 +56,7 @@ object AppUpdateChecker {
                     .url(latestReleaseUrl)
                     .header("Accept", "application/vnd.github+json")
                     .header("X-GitHub-Api-Version", "2022-11-28")
-                    .header("User-Agent", "Kotatsu-Redo-Fork/$currentVersion")
+                    .header("User-Agent", "Kotatsu-Desktop/$currentVersion")
                     .build()
 
                 client.newCall(request).execute().use { response ->
@@ -70,13 +70,13 @@ object AppUpdateChecker {
                         ?: error("Missing tag_name in response: ${body.take(120)}")
                     if (!isNewerVersion(tagName, currentVersion)) return@runCatching null
 
-                    val title = root["name"]?.jsonPrimitive?.content ?: "Kotatsu-Redo (Fork) $tagName"
+                    val title = root["name"]?.jsonPrimitive?.content ?: "Kotatsu Desktop $tagName"
                     val changelog = root["body"]?.jsonPrimitive?.content.orEmpty()
                     val htmlUrl = root["html_url"]?.jsonPrimitive?.content
                         ?: HttpUrl.Builder()
                             .scheme("https")
                             .host("github.com")
-                            .addPathSegments("margacis2/Kotatsu-Desktop/releases/latest")
+                            .addPathSegments("QuantumKish16/Kotatsu-Desktop/releases/latest")
                             .build()
                             .toString()
 
@@ -136,7 +136,7 @@ object AppUpdateChecker {
 
             val (downloadUrl, fileName) = when {
                 os.contains("win") && release.msiDownloadUrl != null ->
-                    release.msiDownloadUrl to "Kotatsu-Redo-Fork-${release.versionTag}.msi"
+                    release.msiDownloadUrl to "KotatsuDesktop-${release.versionTag}.msi"
                 os.contains("linux") && isFlatpak && release.flatpakDownloadUrl != null ->
                     release.flatpakDownloadUrl to "KotatsuDesktop-${release.versionTag}.flatpak"
                 os.contains("linux") && release.debDownloadUrl != null ->
@@ -156,7 +156,7 @@ object AppUpdateChecker {
 
             val req = Request.Builder()
                 .url(downloadUrl)
-                .header("User-Agent", "Kotatsu-Redo-Fork/$CURRENT_VERSION")
+                .header("User-Agent", "Kotatsu-Desktop/$CURRENT_VERSION")
                 .build()
 
             dlClient.newCall(req).execute().use { resp ->
@@ -192,11 +192,7 @@ object AppUpdateChecker {
                 val programFiles = System.getenv("ProgramFiles") ?: "C:\\Program Files"
                 val exeCandidates = listOf(
                     "$programFiles\\KotatsuDesktop\\KotatsuDesktop.exe",
-                    "$programFiles\\Kotatsu-Redo (Fork)\\KotatsuDesktop.exe",
-                    "$programFiles\\Kotatsu Desktop\\Kotatsu Desktop.exe",
-                    "$localAppData\\KotatsuDesktop\\KotatsuDesktop.exe",
-                    "$localAppData\\Kotatsu-Redo (Fork)\\KotatsuDesktop.exe",
-                    "$localAppData\\Kotatsu Desktop\\Kotatsu Desktop.exe"
+                    "$localAppData\\KotatsuDesktop\\KotatsuDesktop.exe"
                 )
                 val exePath = exeCandidates.firstOrNull { File(it).exists() }
                     ?: "$programFiles\\KotatsuDesktop\\KotatsuDesktop.exe"
