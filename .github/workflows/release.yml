@@ -20,7 +20,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
 
       - name: Build Minified Windows MSI, Portable & JAR
-        run: ./gradlew :desktopApp:packageReleaseMsi :desktopApp:createReleaseDistributable :desktopApp:packageReleaseUberJarForCurrentOS --no-configuration-cache -Dorg.gradle.jvmargs="-Xmx4g"
+        run: ./gradlew :desktopApp:packageReleaseMsi :desktopApp:createReleaseDistributable :desktopApp:packageReleaseUberJarForCurrentOS --no-configuration-cache
 
       - name: Print Windows ProGuard Logs on Failure
         if: failure()
@@ -71,7 +71,7 @@ jobs:
       
 
       - name: Build Minified Linux DEB, RPM, Distributable & JAR
-        run: ./gradlew :desktopApp:packageReleaseDeb :desktopApp:packageReleaseRpm :desktopApp:createReleaseDistributable :desktopApp:packageReleaseUberJarForCurrentOS --no-configuration-cache -Dorg.gradle.jvmargs="-Xmx4g"
+        run: ./gradlew :desktopApp:packageReleaseDeb :desktopApp:packageReleaseRpm :desktopApp:createReleaseDistributable :desktopApp:packageReleaseUberJarForCurrentOS --no-configuration-cache
 
       - name: Print Linux ProGuard Logs on Failure
         if: failure()
