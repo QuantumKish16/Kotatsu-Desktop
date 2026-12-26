@@ -1,5 +1,6 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 
+
 plugins {
     alias(libs.plugins.kotlinJvm)
     alias(libs.plugins.composeMultiplatform)
@@ -29,11 +30,6 @@ dependencies {
 
 }
 
-configurations.matching { it.name.contains("proguard", ignoreCase = true) }.all {
-    resolutionStrategy {
-        force("org.jetbrains.kotlin:kotlin-metadata-jvm:2.5.0")
-    }
-}
 
 configurations.matching { it.name.endsWith("RuntimeClasspath", ignoreCase = true) }.all {
     exclude(group = "com.microsoft.onnxruntime", module = "onnxruntime")
@@ -51,13 +47,16 @@ tasks.withType<Jar> {
     }
 }
 
+
 compose.desktop {
     application {
         mainClass = "com.kishore.kotatsu.MainKt"
         jvmArgs($$"-splash:$APPDIR/resources/common/splash.png")
 
         buildTypes.release.proguard {
-            isEnabled.set(false)
+            isEnabled.set(true)
+            version.set("7.8.1")
+            configurationFiles.from(project.file("proguard-rules.pro"))
         }
         nativeDistributions {
             appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))
@@ -68,7 +67,7 @@ compose.desktop {
                 TargetFormat.Rpm
             )
             packageName = "KotatsuDesktop"
-            packageVersion = "0.4.6"
+            packageVersion = "0.4.8"
 
             modules(
                 "java.base",
@@ -98,3 +97,26 @@ compose.desktop {
         }
     }
 }
+
+val proguardKotlinMetadata by configurations.creating
+
+dependencies {
+    proguardKotlinMetadata("org.jetbrains.kotlin:kotlin-metadata-jvm:2.5.0")
+}
+
+tasks.matching { it.name.startsWith("proguard") && it.name.endsWith("Jars") }.configureEach {
+    val method = this.javaClass.methods.firstOrNull {
+        it.name == "getProguardFiles" || it.name == "getProguardClasspath"
+    }
+    val fileCollection = method?.invoke(this) as? ConfigurableFileCollection
+    if (fileCollection != null) {
+        val currentFiles = fileCollection.files.toList()
+        val filtered = currentFiles.filter { file ->
+            !file.name.startsWith("kotlin-metadata-jvm-")
+        }
+        fileCollection.setFrom(filtered + proguardKotlinMetadata.files)
+    }
+}
+
+
+

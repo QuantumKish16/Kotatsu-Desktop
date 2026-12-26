@@ -34,10 +34,9 @@ body:
     attributes:
       label: App Version
       options:
-        - "0.4.2"
-        - "0.4.1"
-        - "0.4.0"
-        - "0.3.0"
+        - "0.4.8"
+        - "0.4.6"
+        - "older"
     validations:
       required: true
 
