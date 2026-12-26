@@ -532,7 +532,8 @@ fun MangaReaderScreen(
              panelLoading[targetIdx] = true
              try {
                  kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                     val resolved = service.resolvePageImageUrl(source, targetPage)
+                     val resolved = if (targetPage.url.startsWith("file:", ignoreCase = true)) targetPage.url
+                     else service.resolvePageImageUrl(source, targetPage)
                      val bytes: ByteArray = if (resolved.startsWith("file:", ignoreCase = true)) {
                          File(java.net.URI(resolved)).readBytes()
                      } else {
@@ -542,7 +543,10 @@ fun MangaReaderScreen(
                              resp.body?.bytes() ?: error("Empty response")
                          }
                      }
-                     val buffered = OnnxPanelDetector.decodeImage(bytes) ?: error("Could not decode page")
+                     val head = bytes.take(16).map { it.toInt().toChar() }
+                         .joinToString("") { if (it in ' '..'~') it.toString() else "." }
+                     val buffered = OnnxPanelDetector.decodeImage(bytes)
+                         ?: error("Could not decode page: ${bytes.size} bytes, starts '$head', url=$resolved")
                      val detected = OnnxPanelDetector.detectPanels(
                          image = buffered, spec = spec,
                          modelManager = panelModelManager, isRightToLeft = panelsRightToLeft
