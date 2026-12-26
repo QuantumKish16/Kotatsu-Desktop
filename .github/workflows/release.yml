@@ -71,13 +71,15 @@ jobs:
       
 
       - name: Build Minified Linux DEB, RPM, Distributable & JAR
-          run: ./gradlew :desktopApp:packageReleaseDeb :desktopApp:packageReleaseRpm :desktopApp:createReleaseDistributable :desktopApp:packageReleaseUberJarForCurrentOS --no-configuration-cache
+        run: ./gradlew :desktopApp:packageReleaseDeb :desktopApp:packageReleaseRpm :desktopApp:createReleaseDistributable :desktopApp:packageReleaseUberJarForCurrentOS --no-configuration-cache -Dorg.gradle.jvmargs="-Xmx4g"
 
-            - name: Print Linux ProGuard Logs on Failure
-              if: failure()
-              run: |
-                cat desktopApp/build/compose/logs/proguardReleaseJars/*-err.txt || true
-                cat desktopApp/build/compose/logs/proguardReleaseJars/*-out.txt || true
+      - name: Print Linux ProGuard Logs on Failure
+        if: failure()
+        run: |
+          echo "=== PROGUARD ERR ==="
+          cat desktopApp/build/compose/logs/proguardReleaseJars/*-err.txt || true
+          echo "=== PROGUARD OUT ==="
+          cat desktopApp/build/compose/logs/proguardReleaseJars/*-out.txt || true
 
       - name: Print Linux ProGuard Logs on Failure
         if: failure()
