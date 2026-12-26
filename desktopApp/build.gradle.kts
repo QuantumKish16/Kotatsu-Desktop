@@ -42,9 +42,7 @@ configurations.all {
         if (requested.group == "org.jetbrains.kotlin" && requested.name.startsWith("kotlin-stdlib")) {
             useVersion("2.4.21")
         }
-        if (requested.group == "org.jetbrains.kotlin" && requested.name == "kotlin-metadata-jvm") {
-            useVersion("2.3.0")
-        }
+
     }
 }
 
@@ -64,10 +62,11 @@ compose.desktop {
 
         buildTypes.release.proguard {
             isEnabled.set(true)
-            version.set("7.8.1")
+            version.set("7.10.0")
             optimize.set(false)
             configurationFiles.from(project.file("proguard-rules.pro"))
         }
+
 
         nativeDistributions {
             appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))
@@ -110,28 +109,16 @@ compose.desktop {
 }
 
 
-val proguardKotlinMetadata by configurations.creating
-
-dependencies {
-    proguardKotlinMetadata("org.jetbrains.kotlin:kotlin-metadata-jvm:2.3.0")
-    proguardKotlinMetadata("org.jetbrains.kotlin:kotlin-stdlib:2.4.21")
-}
+//val proguardKotlinMetadata by configurations.creating
+//
+//dependencies {
+//    proguardKotlinMetadata("org.jetbrains.kotlin:kotlin-metadata-jvm:2.3.0")
+//    proguardKotlinMetadata("org.jetbrains.kotlin:kotlin-stdlib:2.4.21")
+//}
 
 afterEvaluate {
     tasks.matching { it.name.startsWith("proguard") && it.name.endsWith("Jars") }.configureEach {
         notCompatibleWithConfigurationCache("Post-processes ProGuard output JARs")
-
-        val method = this.javaClass.methods.firstOrNull {
-            it.name == "getProguardFiles" || it.name == "getProguardClasspath"
-        }
-        val fileCollection = method?.invoke(this) as? ConfigurableFileCollection
-        if (fileCollection != null) {
-            val filtered = fileCollection.files.filter { file ->
-                !file.name.startsWith("kotlin-metadata-jvm-") &&
-                        !file.name.startsWith("kotlin-stdlib-")
-            }
-            fileCollection.setFrom(proguardKotlinMetadata.files + filtered)
-        }
 
         val appJarFile = tasks.named<Jar>("jar").flatMap { it.archiveFile }
         val sharedJarFile = project(":shared").tasks.matching { it.name == "jvmJar" || it.name == "jar" }
