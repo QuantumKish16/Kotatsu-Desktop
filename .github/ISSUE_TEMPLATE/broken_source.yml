@@ -7,7 +7,7 @@ body:
     id: source_name
     attributes:
       label: Source Name
-      description: Exact name of the manga source in Kotatsu Desktop (do not post links to pirated content).
+      description: Exact name of the manga source in Kotatsu-Redo (Fork) (do not post links to pirated content).
       placeholder: e.g., MangaDex, MangaPill, etc.
     validations:
       required: true
@@ -38,7 +38,7 @@ body:
     attributes:
       label: Quick Checks
       options:
-        - label: I am using the latest version of Kotatsu Desktop (v0.3.0).
+        - label: I am using the latest version of Kotatsu-Redo (Fork) (v0.4.8).
           required: true
         - label: I tested whether this is a network/ISP block (e.g., tested with custom proxy or DoH).
           required: false

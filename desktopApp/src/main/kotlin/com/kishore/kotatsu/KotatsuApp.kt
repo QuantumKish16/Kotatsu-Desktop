@@ -6,7 +6,10 @@ import org.koitharu.kotatsu.parsers.model.ContentRating
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import okio.Path.Companion.toOkioPath
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.animation.fadeOut
@@ -85,6 +88,8 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.ImageRequest
 import coil3.request.maxBitmapSize
 import coil3.size.Size
+import com.kishore.kotatsu.ai.colorization.ColorizationModelManager
+import com.kishore.kotatsu.ai.colorization.ColorizationService
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -111,6 +116,17 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.pow
 import kotlin.time.Duration.Companion.milliseconds
 
+
+@OptIn(DirectParsersAccess::class)
+private sealed interface RootScreenState {
+    data object Main : RootScreenState
+    data class Details(val pair: Pair<Manga, MangaParserSource>) : RootScreenState
+    data class Reader(
+        val pair: Pair<Manga, MangaParserSource>,
+        val readerData: Triple<Manga, List<MangaChapter>, Int>,
+        val initialPage: Int
+    ) : RootScreenState
+}
 
 @OptIn(DirectParsersAccess::class)
 @Composable
@@ -145,6 +161,16 @@ fun KotatsuApp(
     val panelModelManager = remember {
         PanelModelManager(File(System.getProperty("user.home"), ".kotatsu-desktop"))
     }
+    val colorizationService = remember {
+        ColorizationService(ColorizationModelManager())
+    }
+
+    TrackTextInputFocusHost {
+    val isTextInputFocused = LocalIsTextInputFocused.current
+    val backGuard = remember { DesktopNavigationBackGuard() }
+    val appFocusRequester = remember { FocusRequester() }
+    val tabBackStack = remember { mutableStateListOf<AppTab>() }
+    var activeSettingsSubScreen by remember { mutableStateOf<SettingsSubScreen?>(null) }
 
     var activeTab by remember {
         mutableStateOf(
@@ -156,9 +182,27 @@ fun KotatsuApp(
             onSettingsChanged(appSettings.copy(lastActiveTab = activeTab.name))
         }
     }
+    fun navigateToTab(targetTab: AppTab, recordHistory: Boolean = true) {
+        if (targetTab == activeTab) return
+        if (recordHistory) {
+            tabBackStack.add(activeTab)
+            if (tabBackStack.size > 30) tabBackStack.removeAt(0)
+        }
+        if (targetTab != AppTab.SETTINGS) {
+            activeSettingsSubScreen = null
+        }
+        activeTab = targetTab
+    }
     var favoritesList by remember { mutableStateOf(userStore.getFavorites()) }
     var historyList by remember { mutableStateOf(userStore.getHistory()) }
     var bookmarksList by remember { mutableStateOf(userStore.getBookmarks()) }
+    val lanSyncServer = remember {
+        LocalLanSyncServer(userStore) {
+            favoritesList = userStore.getFavorites()
+            historyList = userStore.getHistory()
+            bookmarksList = userStore.getBookmarks()
+        }
+    }
     var showFeedbackDialog by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -380,31 +424,84 @@ fun KotatsuApp(
     LaunchedEffect(currentReader != null && currentPair != null) {
         onReadingStateChanged(currentReader != null && currentPair != null)
     }
-    when {
-        currentReader != null && currentPair != null -> {
-            val (manga, allChapters, chapterIndex) = currentReader
+    val rootScreen: RootScreenState = when {
+        currentReader != null && currentPair != null -> RootScreenState.Reader(
+            pair = currentPair,
+            readerData = currentReader,
+            initialPage = initialReaderPage
+        )
+        currentPair != null -> RootScreenState.Details(currentPair)
+        else -> RootScreenState.Main
+    }
+    LaunchedEffect(rootScreen is RootScreenState.Details, rootScreen is RootScreenState.Main, activeTab, activeSettingsSubScreen) {
+        if (rootScreen !is RootScreenState.Reader) {
+            runCatching { appFocusRequester.requestFocus() }
+        }
+    }
+    fun handleGlobalBackFromMain(isEscape: Boolean): Boolean {
+        return when {
+            showFeedbackDialog -> {
+                showFeedbackDialog = false
+                true
+            }
+            menuExpanded -> {
+                menuExpanded = false
+                true
+            }
+            activeTab == AppTab.SETTINGS && activeSettingsSubScreen != null -> {
+                activeSettingsSubScreen = null
+                true
+            }
+            !isEscape && tabBackStack.isNotEmpty() -> {
+                activeTab = tabBackStack.removeAt(tabBackStack.lastIndex)
+                true
+            }
+            else -> false
+        }
+    }
+    AnimatedContent(
+        targetState = rootScreen,
+        contentKey = { state ->
+            when (state) {
+                is RootScreenState.Reader -> "READER"
+                is RootScreenState.Details -> "DETAILS"
+                RootScreenState.Main -> "MAIN"
+            }
+        },
+        transitionSpec = {
+            (fadeIn(tween(180))).togetherWith(fadeOut(tween(140)))
+        },
+        label = "RootScreenTransition"
+    ) { screenMode ->
+    when (screenMode) {
+        is RootScreenState.Reader -> {
+            val (manga, allChapters, chapterIndex) = screenMode.readerData
+            val activeSource = screenMode.pair.second
             MangaReaderScreen(
                 manga = manga,
                 chapters = allChapters,
                 currentChapterIndex = chapterIndex,
-                initialPageIndex = initialReaderPage,
+                initialPageIndex = screenMode.initialPage,
                 appSettings = appSettings,
                 isFullscreen = isFullscreen,
                 userStore = userStore,
                 onToggleFullscreen = onToggleFullscreen,
                 onSettingsChanged = onSettingsChanged,
                 onOpenSettings = {
-                    readerState = null
-                    selectedMangaPair = null
-                    activeTab = AppTab.SETTINGS
+                    backGuard.dispatchClick {
+                        readerState = null
+                        selectedMangaPair = null
+                        activeSettingsSubScreen = null
+                        navigateToTab(AppTab.SETTINGS)
+                    }
                 },
-                source = currentPair.second,
+                source = activeSource,
                 service = preloadedService,
                 downloadManager = downloadManager,
                 onProgressUpdated = { chapter, pageIdx ->
                     // Respect Incognito Mode: do not record history when active
                     if (!appSettings.incognitoMode) {
-                        userStore.recordReadingProgress(manga, currentPair.second, chapter, pageIdx)
+                        userStore.recordReadingProgress(manga, activeSource, chapter, pageIdx)
                         refreshUserData()
                     }
                 },
@@ -416,13 +513,16 @@ fun KotatsuApp(
                     initialReaderPage = 0
                     readerState = null
                 },
-                panelModelManager = panelModelManager,)
+                panelModelManager = panelModelManager,
+                colorizationService = colorizationService,
+                backGuard = backGuard)
         }
 
-        currentPair != null -> {
+        is RootScreenState.Details -> {
+            val pairData = screenMode.pair
             MangaDetailsScreen(
-                initialManga = currentPair.first,
-                source = currentPair.second,
+                initialManga = pairData.first,
+                source = pairData.second,
                 service = preloadedService,
                 userStore = userStore,
                 appSettings = appSettings,
@@ -431,7 +531,7 @@ fun KotatsuApp(
                 onFavoriteToggled = { refreshUserData() },
                 onReplaceManga = { replacementManga, replacementSource ->
                     userStore.migrateMangaSource(
-                        oldMangaId = currentPair.first.id,
+                        oldMangaId = pairData.first.id,
                         newManga = replacementManga,
                         newSource = replacementSource
                     )
@@ -442,13 +542,21 @@ fun KotatsuApp(
                     initialReaderPage = startPage
                     readerState = Triple(loadedManga, allChapters, index)
                 },
-                onBack = { selectedMangaPair = null }
+                onBack = {
+                    selectedMangaPair = null
+                },
+                backGuard = backGuard
             )
         }
 
 
         else -> {
             val isCollapsed = appSettings.sidebarCollapsed
+            val sidebarWidth by animateDpAsState(
+                targetValue = if (isCollapsed) 64.dp else 208.dp,
+                animationSpec = tween(durationMillis = 180),
+                label = "SidebarWidth"
+            )
             val unreadFeedCount = remember(favoritesList, historyList) {
                 userStore.getUpdateFeed().size
             }
@@ -463,6 +571,25 @@ fun KotatsuApp(
                 val src = runCatching { MangaParserSource.valueOf(saved.sourceName) }.getOrNull()
                 if (manga != null && src != null) {
                     selectedMangaPair = manga to src
+                }
+            }
+
+            fun continueHistoryInReader(entry: ReadingHistoryEntry) {
+                val manga = entry.manga.toKotatsuManga() ?: return
+                val src = runCatching { MangaParserSource.valueOf(entry.manga.sourceName) }.getOrNull() ?: return
+                appScope.launch {
+                    val cached = userStore.getCachedDetails(entry.manga.id)?.chapters?.mapNotNull { it.toKotatsuChapter() }.orEmpty()
+                    val chapters = if (cached.isNotEmpty()) cached else {
+                        runCatching { preloadedService.getMangaDetails(src, manga).chapters.orEmpty() }.getOrDefault(emptyList())
+                    }
+                    val chIdx = chapters.indexOfFirst { it.id == entry.lastChapterId }.coerceAtLeast(0)
+                    if (chapters.isNotEmpty()) {
+                        selectedMangaPair = manga to src
+                        initialReaderPage = entry.lastPageIndex
+                        readerState = Triple(manga, chapters, chIdx)
+                    } else {
+                        selectedMangaPair = manga to src
+                    }
                 }
             }
 
@@ -501,11 +628,31 @@ fun KotatsuApp(
                 }
             }
 
-            Row(modifier = Modifier.fillMaxSize()) {
+            val searchFocusRequester = remember { FocusRequester() }
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .focusRequester(appFocusRequester)
+                    .focusable()
+                    .onPreviewKeyEvent { event ->
+                        when {
+                            event.type == KeyEventType.KeyDown && event.isCtrlPressed && event.key == Key.F -> {
+                                searchFocusRequester.requestFocus()
+                                true
+                            }
+                            else -> backGuard.handleKeyEvent(
+                                event = event,
+                                isTextInputFocused = isTextInputFocused,
+                                onEscape = { handleGlobalBackFromMain(isEscape = true) },
+                                onBack = { handleGlobalBackFromMain(isEscape = false) }
+                            )
+                        }
+                    }
+            ) {
                 // Collapsible Desktop Left Sidebar (Fluent-inspired)
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.width(if (isCollapsed) 64.dp else 208.dp).fillMaxHeight()
+                    modifier = Modifier.width(sidebarWidth).fillMaxHeight()
                 ) {
                     Column(
                         modifier = Modifier.fillMaxSize().padding(vertical = 8.dp, horizontal = 8.dp),
@@ -518,10 +665,13 @@ fun KotatsuApp(
                         ) {
                             if (!isCollapsed) {
                                 Text(
-                                    "Kotatsu",
-                                    style = MaterialTheme.typography.titleMedium,
+                                    "Kotatsu-Redo (Fork)",
+                                    style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
                             IconButton(
@@ -559,7 +709,7 @@ fun KotatsuApp(
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable {
                                         refreshUserData()
-                                        activeTab = tab
+                                        navigateToTab(tab)
                                     }
                             ) {
                                 Row(
@@ -648,9 +798,9 @@ fun KotatsuApp(
                                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.weight(1f).onPreviewKeyEvent { event ->
+                                modifier = Modifier.weight(1f).focusRequester(searchFocusRequester).onPreviewKeyEvent { event ->
                                     if (event.type == KeyEventType.KeyDown && event.key == Key.Enter) {
-                                        activeTab = AppTab.BROWSE
+                                        navigateToTab(AppTab.BROWSE)
                                         searchExecutionTick++
                                         true
                                     } else {
@@ -661,7 +811,7 @@ fun KotatsuApp(
 
                             if (activeDownloadCount > 0) {
                                 FilledTonalButton(
-                                    onClick = { activeTab = AppTab.DOWNLOADS },
+                                    onClick = { navigateToTab(AppTab.DOWNLOADS) },
                                     shape = RoundedCornerShape(8.dp),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                                 ) {
@@ -671,7 +821,7 @@ fun KotatsuApp(
                                 }
                             }
 
-                            IconButton(onClick = { activeTab = AppTab.UPDATES }) {
+                            IconButton(onClick = { navigateToTab(AppTab.UPDATES) }) {
                                 BadgedBox(badge = {
                                     if (unreadFeedCount > 0) {
                                         Badge { Text("$unreadFeedCount") }
@@ -749,19 +899,45 @@ fun KotatsuApp(
                                             menuExpanded = false
                                         }
                                     )
-                                    DropdownMenuItem(
-                                        leadingIcon = {
-                                            Icon(
-                                                if (appSettings.compactGrid) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
-                                                contentDescription = null
-                                            )
-                                        },
-                                        text = { Text(if (appSettings.compactGrid) "Switch to List View" else "Switch to Grid View") },
-                                        onClick = {
-                                            onSettingsChanged(appSettings.copy(compactGrid = !appSettings.compactGrid))
-                                            menuExpanded = false
-                                        }
-                                    )
+                                    if (activeTab == AppTab.HOME) {
+                                        val isHomeList = appSettings.homeViewMode == "LIST"
+                                        DropdownMenuItem(
+                                            leadingIcon = { Icon(Icons.Rounded.GridView, contentDescription = null) },
+                                            trailingIcon = {
+                                                if (!isHomeList) Icon(Icons.Rounded.Check, contentDescription = "Active", modifier = Modifier.size(18.dp))
+                                            },
+                                            text = { Text("Grid View") },
+                                            onClick = {
+                                                onSettingsChanged(appSettings.copy(homeViewMode = "GRID"))
+                                                menuExpanded = false
+                                            }
+                                        )
+                                        DropdownMenuItem(
+                                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.ViewList, contentDescription = null) },
+                                            trailingIcon = {
+                                                if (isHomeList) Icon(Icons.Rounded.Check, contentDescription = "Active", modifier = Modifier.size(18.dp))
+                                            },
+                                            text = { Text("List View") },
+                                            onClick = {
+                                                onSettingsChanged(appSettings.copy(homeViewMode = "LIST"))
+                                                menuExpanded = false
+                                            }
+                                        )
+                                    } else {
+                                        DropdownMenuItem(
+                                            leadingIcon = {
+                                                Icon(
+                                                    if (appSettings.compactGrid) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
+                                                    contentDescription = null
+                                                )
+                                            },
+                                            text = { Text(if (appSettings.compactGrid) "Switch to List View" else "Switch to Grid View") },
+                                            onClick = {
+                                                onSettingsChanged(appSettings.copy(compactGrid = !appSettings.compactGrid))
+                                                menuExpanded = false
+                                            }
+                                        )
+                                    }
                                     DropdownMenuItem(
                                         leadingIcon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null) },
                                         text = { Text("Clear History") },
@@ -769,6 +945,15 @@ fun KotatsuApp(
                                             userStore.clearHistory()
                                             refreshUserData()
                                             menuExpanded = false
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
+                                        text = { Text("About Kotatsu-Redo (Fork)") },
+                                        onClick = {
+                                            menuExpanded = false
+                                            activeSettingsSubScreen = SettingsSubScreen.ABOUT
+                                            navigateToTab(AppTab.SETTINGS)
                                         }
                                     )
                                     DropdownMenuItem(
@@ -799,7 +984,7 @@ fun KotatsuApp(
                                 Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Text(text = msg, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                                 TextButton(onClick = {
-                                    activeTab = AppTab.UPDATES
+                                    navigateToTab(AppTab.UPDATES)
                                     updateBannerText = null
                                 }) {
                                     Text("View")
@@ -812,8 +997,16 @@ fun KotatsuApp(
                     }
 
 
-                    // Active Tab Screen
-                    when (activeTab) {
+                    // Active Tab Screen with smooth 160ms fade transition
+                    AnimatedContent(
+                        targetState = activeTab,
+                        transitionSpec = {
+                            fadeIn(tween(160)).togetherWith(fadeOut(tween(120)))
+                        },
+                        label = "ActiveTabTransition",
+                        modifier = Modifier.weight(1f).fillMaxWidth()
+                    ) { tab ->
+                    when (tab) {
                         AppTab.HOME -> HomeScreen(
                             favoritesList = favoritesList,
                             historyList = historyList,
@@ -824,14 +1017,14 @@ fun KotatsuApp(
                             appSettings = appSettings,
                             onSettingsChanged = onSettingsChanged,
                             onOpenSavedManga = { openSavedManga(it) },
-                            onResumeHistory = { entry -> openSavedManga(entry.manga) },
+                            onResumeHistory = { entry -> continueHistoryInReader(entry) },
                             onOpenBookmark = { bm -> openBookmarkInReader(bm) },
                             onOpenManga = { manga, src -> selectedMangaPair = manga to src },
                             onOpenSource = { src ->
                                 lockedSource = src
-                                activeTab = AppTab.BROWSE
+                                navigateToTab(AppTab.BROWSE)
                             },
-                            onNavigateTab = { activeTab = it }
+                            onNavigateTab = { navigateToTab(it) }
                         )
 
                         AppTab.SOURCES -> SourcesScreen(
@@ -840,7 +1033,7 @@ fun KotatsuApp(
                             onSettingsChanged = onSettingsChanged,
                             onOpenSource = { src ->
                                 lockedSource = src
-                                activeTab = AppTab.BROWSE
+                                navigateToTab(AppTab.BROWSE)
                             }
                         )
 
@@ -848,7 +1041,7 @@ fun KotatsuApp(
                             userStore = userStore,
                             favoritesList = favoritesList,
                             onDataChanged = { refreshUserData() },
-                            onOpenLibrary = { activeTab = AppTab.FAVORITES }
+                            onOpenLibrary = { navigateToTab(AppTab.FAVORITES) }
                         )
 
                         AppTab.BOOKMARKS -> BookmarksScreen(
@@ -867,7 +1060,11 @@ fun KotatsuApp(
                             appSettings = appSettings,
                             onSettingsChanged = onSettingsChanged,
                             onOpenSavedManga = { openSavedManga(it) },
-                            onOpenTrackerSettings = { activeTab = AppTab.SETTINGS }
+                            onOpenTrackerSettings = {
+                                activeSettingsSubScreen = SettingsSubScreen.TRACKERS
+                                navigateToTab(AppTab.SETTINGS)
+                            },
+                            lanSyncServer = lanSyncServer
                         )
 
                         AppTab.HISTORY -> ReadingHistoryScreen(
@@ -885,6 +1082,7 @@ fun KotatsuApp(
                                     selectedMangaPair = manga to src
                                 }
                             },
+                            onContinueReading = { entry -> continueHistoryInReader(entry) },
                             showSnowCap = appSettings.christmasSnowEnabled)
 
                         AppTab.FAVORITES -> SavedLibraryScreen(
@@ -924,7 +1122,7 @@ fun KotatsuApp(
                         AppTab.STATISTICS -> StatisticsScreen(
                             favorites = favoritesList,
                             history = historyList,
-                            onBackToHistory = { activeTab = AppTab.HISTORY })
+                            onBackToHistory = { navigateToTab(AppTab.HISTORY) })
 
                         AppTab.SETTINGS -> SettingsScreen(
                             appSettings = appSettings,
@@ -938,6 +1136,9 @@ fun KotatsuApp(
                             onSettingsChanged = onSettingsChanged,
                             onDataRestoredOrCleared = { refreshUserData() },
                             panelModelManager = panelModelManager,
+                            colorizationService = colorizationService,
+                            activeSubScreen = activeSettingsSubScreen,
+                            onActiveSubScreenChange = { activeSettingsSubScreen = it },
                         )
 
 
@@ -977,15 +1178,18 @@ fun KotatsuApp(
                         }
                     )
                     }
+                    }
                 }
             }
         }
 
+    }
     }
     if (showFeedbackDialog) {
         FeedbackReportDialog(
             appSettings = appSettings,
             onDismiss = { showFeedbackDialog = false }
         )
+    }
     }
 }

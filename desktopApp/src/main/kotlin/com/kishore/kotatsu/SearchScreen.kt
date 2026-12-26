@@ -112,7 +112,7 @@ import kotlin.math.pow
 import kotlin.time.Duration.Companion.milliseconds
 
 
-@OptIn(DirectParsersAccess::class)
+@OptIn(DirectParsersAccess::class, ExperimentalComposeUiApi::class)
 @Composable
 fun MangaSearchScreen(
     service: MangaService,
@@ -163,11 +163,15 @@ fun MangaSearchScreen(
         }
     }
     var multiSourceResults by remember { mutableStateOf<Map<MangaParserSource, List<Manga>>>(emptyMap()) }
+    var failedSources by remember { mutableStateOf<Map<MangaParserSource, String>>(emptyMap()) }
     var viewedSource by remember { mutableStateOf(lockedSource) }
-    var statusText by remember { mutableStateOf("Ready to search") }
+    var statusText by remember { mutableStateOf("Loading catalog...") }
     var isLoading by remember { mutableStateOf(false) }
+    var isLoadingMore by remember { mutableStateOf(false) }
+    var canLoadMore by remember { mutableStateOf(true) }
     var activeSearchJob by remember { mutableStateOf<Job?>(null) }
     var showSearchLangDialog by remember { mutableStateOf(false) }
+    var previewImage by remember { mutableStateOf<PreviewImageItem?>(null) }
 
     val dynamicLanguageOptions = remember(appSettings.enableAllSources, appSettings.disabledSourceNames, effectiveHideNsfw) {
         val activeSources = MangaParserSource.entries.filter { src ->
@@ -214,25 +218,37 @@ fun MangaSearchScreen(
         activeSearchJob?.cancel()
         activeSearchJob = scope.launch {
             isLoading = true
+            canLoadMore = false
             multiSourceResults = emptyMap()
+            failedSources = emptyMap()
             viewedSource = null
             val targets = availableSources.take(appSettings.maxSearchSources)
-            statusText = "Searching ${targets.size} sources for \"$searchQuery\"..."
+            statusText = if (searchQuery.isBlank()) {
+                "Browsing ${targets.size} sources..."
+            } else {
+                "Searching ${targets.size} sources for \"$searchQuery\"..."
+            }
             try {
                 service.searchAcrossSources(
                     sourcesToSearch = targets, query = searchQuery, sortOrder = selectedSort, hideNsfw = effectiveHideNsfw
                 ).collect { hit ->
-                    val wasEmpty = multiSourceResults.isEmpty()
-                    multiSourceResults = multiSourceResults + (hit.source to hit.results)
-                    if (wasEmpty) {
-                        viewedSource = hit.source
+                    val hitError = hit.errorMessage
+                    if (hitError != null) {
+                        failedSources = failedSources + (hit.source to hitError)
+                    } else if (hit.results.isNotEmpty()) {
+                        val wasEmpty = multiSourceResults.isEmpty()
+                        multiSourceResults = multiSourceResults + (hit.source to hit.results)
+                        if (wasEmpty) {
+                            viewedSource = hit.source
+                        }
                     }
-                    statusText = "Found matches in ${multiSourceResults.size} source(s)..."
+                    statusText = "Found matches in ${multiSourceResults.size} source(s) (${failedSources.size} failed)..."
                 }
                 statusText = if (multiSourceResults.isEmpty()) {
-                    "No results found across ${targets.size} sources."
+                    "No results found across ${targets.size} sources (${failedSources.size} failed)."
                 } else {
-                    "Done! Found results in ${multiSourceResults.size} source(s)."
+                    "Done! ${multiSourceResults.size} source(s) loaded" +
+                        if (failedSources.isNotEmpty()) " (${failedSources.size} failed)" else "."
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -250,22 +266,28 @@ fun MangaSearchScreen(
         activeSearchJob?.cancel()
         activeSearchJob = scope.launch {
             isLoading = true
-            statusText = "Searching ${targetSource.title}..."
+            canLoadMore = true
+            failedSources = emptyMap()
+            statusText = "Loading ${targetSource.title}..."
             try {
                 val results = service.searchManga(
                     source = targetSource,
                     query = searchQuery,
                     selectedTags = tagsToUse,
                     sortOrder = sortToUse,
-                    hideNsfw = effectiveHideNsfw
+                    hideNsfw = effectiveHideNsfw,
+                    offset = 0
                 )
                 multiSourceResults = mapOf(targetSource to results)
                 viewedSource = targetSource
+                canLoadMore = results.isNotEmpty()
                 statusText = "Found ${results.size} results on ${targetSource.title}"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 multiSourceResults = emptyMap()
+                viewedSource = targetSource
+                failedSources = mapOf(targetSource to (e.message ?: e.javaClass.simpleName))
                 statusText = "Error on ${targetSource.title}: ${e.message}"
             } finally {
                 isLoading = false
@@ -273,17 +295,68 @@ fun MangaSearchScreen(
         }
     }
 
-    fun executeSearch() {
-        if (lockedSource == null) {
-            triggerGlobalSearch()
-        } else {
-            triggerSingleSourceSearch(lockedSource)
+    fun loadMoreForCurrentSource() {
+        val target = viewedSource ?: return
+        if (isLoading || isLoadingMore || !canLoadMore) return
+        val existing = multiSourceResults[target].orEmpty()
+        scope.launch {
+            isLoadingMore = true
+            runCatching {
+                service.searchManga(
+                    source = target,
+                    query = searchQuery,
+                    selectedTags = selectedTags,
+                    sortOrder = selectedSort,
+                    hideNsfw = effectiveHideNsfw,
+                    offset = existing.size
+                )
+            }.onSuccess { more ->
+                val existingIds = existing.map { it.id }.toHashSet()
+                val uniqueNew = more.filterNot { it.id in existingIds }
+                if (uniqueNew.isEmpty()) {
+                    canLoadMore = false
+                } else {
+                    multiSourceResults = multiSourceResults + (target to (existing + uniqueNew))
+                    statusText = "Loaded ${existing.size + uniqueNew.size} results on ${target.title}"
+                }
+            }.onFailure { err ->
+                failedSources = failedSources + (target to (err.message ?: "Pagination failed"))
+            }
+            isLoadingMore = false
         }
     }
-// Trigger search automatically whenever the user submits the top search bar
+
+    fun executeSearch() {
+        val target = lockedSource
+        if (target == null) {
+            if (searchQuery.isBlank()) {
+                val defaultSrc = availableSources.firstOrNull { it.name.contains("MANGADEX", ignoreCase = true) }
+                    ?: availableSources.firstOrNull()
+                if (defaultSrc != null) {
+                    triggerSingleSourceSearch(defaultSrc)
+                } else {
+                    triggerGlobalSearch()
+                }
+            } else {
+                triggerGlobalSearch()
+            }
+        } else {
+            triggerSingleSourceSearch(target)
+        }
+    }
+
+    // Auto-load on initial open or when lockedSource changes
+    LaunchedEffect(lockedSource) {
+        executeSearch()
+    }
+    // Trigger search automatically whenever the user submits the top search bar
     LaunchedEffect(searchTriggerTick) {
         if (searchTriggerTick > 0) {
-            executeSearch()
+            if (lockedSource == null && searchQuery.isNotBlank()) {
+                triggerGlobalSearch()
+            } else {
+                executeSearch()
+            }
         }
     }
     val currentSource = viewedSource
@@ -335,7 +408,12 @@ fun MangaSearchScreen(
                 label = { Text("Lang: $selectedLangShortLabel") }
             )
             Spacer(modifier = Modifier.weight(1f))
-            listOf(SortOrder.POPULARITY to "Popular", SortOrder.UPDATED to "Latest").forEach { (order, label) ->
+            listOf(
+                SortOrder.POPULARITY to "Popular",
+                SortOrder.UPDATED to "Latest",
+                SortOrder.NEWEST to "New",
+                SortOrder.RATING to "Top Rated"
+            ).forEach { (order, label) ->
                 FilterChip(selected = selectedSort == order, onClick = {
                     selectedSort = order
                     executeSearch()
@@ -473,7 +551,64 @@ fun MangaSearchScreen(
             )
         }
         Spacer(modifier = Modifier.height(8.dp))
-        Text(text = statusText, style = MaterialTheme.typography.bodySmall)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+            }
+            Text(text = statusText, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            currentSource?.let { src ->
+                val health = service.getSourceHealthSnapshot()[src.name]
+                if (health != null) {
+                    val hText = if (health.isHealthy) "${src.title}: ${health.lastLatencyMs}ms" else "${src.title}: Error"
+                    Text(
+                        text = hText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (health.isHealthy) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+            if (lockedSource == null && searchQuery.isNotBlank()) {
+                TextButton(onClick = { triggerGlobalSearch() }) {
+                    Text("Search All")
+                }
+            }
+        }
+        val currentError = currentSource?.let { failedSources[it] }
+        if (currentError != null || (failedSources.isNotEmpty() && displayedManga.isEmpty() && !isLoading)) {
+            Spacer(Modifier.height(6.dp))
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(Icons.Rounded.Warning, null, tint = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.size(18.dp))
+                    val errSummary = currentError?.let { "${currentSource?.title}: $it" }
+                        ?: failedSources.entries.take(3).joinToString(" • ") { "${it.key.title}: ${it.value}" }
+                    Text(
+                        text = errSummary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    TextButton(onClick = {
+                        if (currentSource != null) triggerSingleSourceSearch(currentSource) else executeSearch()
+                    }) {
+                        Text("Retry", color = MaterialTheme.colorScheme.onErrorContainer)
+                    }
+                }
+            }
+        }
         Spacer(modifier = Modifier.height(10.dp))
         val searchListState = rememberLazyListState()
 
@@ -485,41 +620,103 @@ fun MangaSearchScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             items(displayedManga) { manga ->
-                Card(
-                    modifier = Modifier.fillMaxWidth().clickable {
-                        if (currentSource != null) {
-                            onMangaClick(manga, currentSource)
+                var showContextMenu by remember { mutableStateOf(false) }
+                Box {
+                    Card(
+                        modifier = Modifier.fillMaxWidth().onPointerEvent(PointerEventType.Press) { event ->
+                            when {
+                                event.buttons.isSecondaryPressed -> showContextMenu = true
+                                event.buttons.isPrimaryPressed -> {
+                                    if (currentSource != null) {
+                                        onMangaClick(manga, currentSource)
+                                    }
+                                }
+                            }
                         }
-                    }) {
-                    Row(
-                        modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        MangaCoverImage(
-                            coverUrl = manga.coverUrl,
-                            refererUrl = manga.publicUrl,
-                            contentDescription = manga.title,
-                            modifier = Modifier.width(70.dp).height(100.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = manga.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                        Row(
+                            modifier = Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            MangaCoverImage(
+                                coverUrl = manga.coverUrl,
+                                refererUrl = manga.publicUrl,
+                                contentDescription = manga.title,
+                                modifier = Modifier.width(70.dp).height(100.dp)
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            val authorText = if (manga.authors.isEmpty()) "Unknown" else manga.authors.joinToString()
-                            Text(
-                                text = "Author: $authorText", style = MaterialTheme.typography.bodySmall
-                            )
-                            if (manga.tags.isNotEmpty()) {
-                                Spacer(modifier = Modifier.height(4.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = manga.tags.take(4).joinToString(" • ") { it.title },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
+                                    text = manga.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                val authorText = if (manga.authors.isEmpty()) "Unknown" else manga.authors.joinToString()
+                                Text(
+                                    text = "Author: $authorText", style = MaterialTheme.typography.bodySmall
+                                )
+                                if (manga.tags.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = manga.tags.take(4).joinToString(" • ") { it.title },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = showContextMenu,
+                        onDismissRequest = { showContextMenu = false },
+                        modifier = Modifier.width(220.dp)
+                    ) {
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, null) },
+                            text = { Text("Open Manga") },
+                            onClick = {
+                                showContextMenu = false
+                                if (currentSource != null) onMangaClick(manga, currentSource)
+                            }
+                        )
+                        val coverToView = manga.largeCoverUrl ?: manga.coverUrl
+                        if (!coverToView.isNullOrBlank()) {
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Rounded.Image, null) },
+                                text = { Text("View Cover Image") },
+                                onClick = {
+                                    showContextMenu = false
+                                    previewImage = PreviewImageItem(manga.title, coverToView, manga.publicUrl)
+                                }
+                            )
+                        }
+                        if (manga.publicUrl.isNotBlank()) {
+                            DropdownMenuItem(
+                                leadingIcon = { Icon(Icons.Rounded.Language, null) },
+                                text = { Text("Open in Browser") },
+                                onClick = {
+                                    showContextMenu = false
+                                    runCatching {
+                                        if (java.awt.Desktop.isDesktopSupported()) {
+                                            java.awt.Desktop.getDesktop().browse(java.net.URI(manga.publicUrl))
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+            if (currentSource != null && displayedManga.isNotEmpty() && canLoadMore && multiSourceResults.size == 1) {
+                item(key = "load_more") {
+                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                        if (isLoadingMore) {
+                            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                        } else {
+                            OutlinedButton(onClick = { loadMoreForCurrentSource() }) {
+                                Text("Load More from ${currentSource.title}")
                             }
                         }
                     }
@@ -579,4 +776,7 @@ fun MangaSearchScreen(
         )
     }
 
+    previewImage?.let { item ->
+        ImagePreviewDialog(images = listOf(item), onDismiss = { previewImage = null })
+    }
 }

@@ -1,17 +1,17 @@
-#### Contributing to Kotatsu Desktop
+#### Contributing to Kotatsu-Redo (Fork)
 
-Thank you for your interest in contributing to **Kotatsu Desktop**! Whether you want to report a bug, fix a broken manga source, improve the desktop reader UI, or optimize performance, your help is always welcome. 
+Thank you for your interest in contributing to **Kotatsu-Redo (Fork)**! Whether you want to report a bug, fix a broken manga source, improve the desktop reader UI, or optimize performance, your help is always welcome. 
 
-**Note:** Kotatsu Desktop is an unofficial desktop port built with Kotlin and Compose Multiplatform, powered by [kotatsu-parsers-redo](https://github.com/Kotatsu-Redo/Kotatsu-Redo). 
+**Note:** Kotatsu-Redo (Fork) is an unofficial desktop fork built with Kotlin and Compose Multiplatform, powered by [kotatsu-parsers-redo](https://github.com/Kotatsu-Redo/Kotatsu-Redo). 
 
 #### Ways to Contribute
 
 #### 1. Reporting Bugs & Broken Sources
 
-* You can report issues directly from inside the app via **Menu (⋮) → Send Feedback / Report Bug**, which automatically attaches your environment diagnostics, or open a new issue on [GitHub Issues](https://github.com/QuantumKish16/Kotatsu-Desktop/issues).
-* Please include: 
+* You can report issues directly from inside the app via **Menu (⋮) → Send Feedback / Report Bug**, which automatically attaches your environment diagnostics, or open a new issue on [GitHub Issues](https://github.com/margacis2/Kotatsu-Desktop/issues).
+* Please include: 
 
-  * **App Version** (e.g., v0.3.0)
+  * **App Version** (e.g., v0.4.8)
   * **Operating System & Java Runtime**
   * **Steps to reproduce** the issue (and the source/manga title if it is a parser or download issue)
   * Any relevant error messages or screenshots
@@ -35,7 +35,7 @@ Thank you for your interest in contributing to **Kotatsu Desktop**! Whether you 
 
 bash
 
-git clone https://github.com/<your-username>/Kotatsu-Desktop.git
+git clone https://github.com/margacis2/Kotatsu-Desktop.git
 cd Kotatsu-Desktop
 
 Use code with caution.

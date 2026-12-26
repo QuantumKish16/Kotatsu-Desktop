@@ -121,45 +121,54 @@ internal fun rememberIcoPainter(resourceName: String = "app_icon.ico"): Painter?
                 ?.use { it.readBytes() }
                 ?: return@runCatching null
 
-            // 1. Check if .ico contains an embedded PNG
-            val pngSig = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
-            val pngOffset = (0..(bytes.size - pngSig.size)).firstOrNull { idx ->
-                pngSig.indices.all { j -> bytes[idx + j] == pngSig[j] }
-            }
-            if (pngOffset != null) {
-                val img = javax.imageio.ImageIO.read(bytes.copyOfRange(pngOffset, bytes.size).inputStream())
-                if (img != null) return@runCatching img.toPainter()
-            }
-
-            // 2. Decode standard 32-bit BGRA BMP/DIB .ico entry (used by 192x192 .ico files)
+            // Parse ICO directory table and decode the highest-resolution frame (PNG or 32-bit BGRA BMP)
             if (bytes.size >= 22) {
                 val bb = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
                 val count = bb.getShort(4).toInt() and 0xFFFF
-                if (count > 0) {
-                    val width = (bytes[6].toInt() and 0xFF).let { if (it == 0) 256 else it }
-                    val height = (bytes[7].toInt() and 0xFF).let { if (it == 0) 256 else it }
-                    val imgOffset = bb.getInt(18)
-                    val dibHeaderSize = bb.getInt(imgOffset)
-                    val bpp = bb.getShort(imgOffset + 14).toInt() and 0xFFFF
-                    val pixelOffset = imgOffset + dibHeaderSize
-                    if (bpp == 32 && pixelOffset + width * height * 4 <= bytes.size) {
-                        val buffered = java.awt.image.BufferedImage(
-                            width,
-                            height,
-                            java.awt.image.BufferedImage.TYPE_INT_ARGB
-                        )
-                        for (y in 0 until height) {
-                            val srcRow = pixelOffset + (height - 1 - y) * width * 4
-                            for (x in 0 until width) {
-                                val p = srcRow + x * 4
-                                val b = bytes[p].toInt() and 0xFF
-                                val g = bytes[p + 1].toInt() and 0xFF
-                                val r = bytes[p + 2].toInt() and 0xFF
-                                val a = bytes[p + 3].toInt() and 0xFF
-                                buffered.setRGB(x, y, (a shl 24) or (r shl 16) or (g shl 8) or b)
+                if (count > 0 && bytes.size >= 6 + count * 16) {
+                    data class IcoEntry(val width: Int, val height: Int, val size: Int, val offset: Int)
+                    val entries = (0 until count).mapNotNull { i ->
+                        val base = 6 + i * 16
+                        val w = (bytes[base].toInt() and 0xFF).let { if (it == 0) 256 else it }
+                        val h = (bytes[base + 1].toInt() and 0xFF).let { if (it == 0) 256 else it }
+                        val sz = bb.getInt(base + 8)
+                        val off = bb.getInt(base + 12)
+                        if (off >= 0 && sz > 0 && off + sz <= bytes.size) IcoEntry(w, h, sz, off) else null
+                    }.sortedByDescending { it.width * it.height }
+
+                    val pngSig = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+                    for (entry in entries) {
+                        val isPng = entry.size >= pngSig.size &&
+                            pngSig.indices.all { j -> bytes[entry.offset + j] == pngSig[j] }
+                        if (isPng) {
+                            val img = javax.imageio.ImageIO.read(
+                                bytes.copyOfRange(entry.offset, entry.offset + entry.size).inputStream()
+                            )
+                            if (img != null) return@runCatching img.toPainter()
+                        } else if (entry.offset + 40 <= bytes.size) {
+                            val dibHeaderSize = bb.getInt(entry.offset)
+                            val bpp = bb.getShort(entry.offset + 14).toInt() and 0xFFFF
+                            val pixelOffset = entry.offset + dibHeaderSize
+                            if (bpp == 32 && pixelOffset + entry.width * entry.height * 4 <= bytes.size) {
+                                val buffered = java.awt.image.BufferedImage(
+                                    entry.width,
+                                    entry.height,
+                                    java.awt.image.BufferedImage.TYPE_INT_ARGB
+                                )
+                                for (y in 0 until entry.height) {
+                                    val srcRow = pixelOffset + (entry.height - 1 - y) * entry.width * 4
+                                    for (x in 0 until entry.width) {
+                                        val p = srcRow + x * 4
+                                        val b = bytes[p].toInt() and 0xFF
+                                        val g = bytes[p + 1].toInt() and 0xFF
+                                        val r = bytes[p + 2].toInt() and 0xFF
+                                        val a = bytes[p + 3].toInt() and 0xFF
+                                        buffered.setRGB(x, y, (a shl 24) or (r shl 16) or (g shl 8) or b)
+                                    }
+                                }
+                                return@runCatching buffered.toPainter()
                             }
                         }
-                        return@runCatching buffered.toPainter()
                     }
                 }
             }
@@ -189,7 +198,7 @@ internal fun AppSplashScreen(
             if (appIcon != null) {
                 Image(
                     painter = appIcon,
-                    contentDescription = "Kotatsu Desktop Logo",
+                    contentDescription = "Kotatsu-Redo (Fork) Logo",
                     modifier = Modifier
                         .size(84.dp)
                         .clip(RoundedCornerShape(18.dp))
@@ -203,7 +212,7 @@ internal fun AppSplashScreen(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.MenuBook,
-                            contentDescription = "Kotatsu Desktop Logo",
+                            contentDescription = "Kotatsu-Redo (Fork) Logo",
                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.size(44.dp)
                         )
@@ -216,7 +225,7 @@ internal fun AppSplashScreen(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
-                    text = "Kotatsu Desktop",
+                    text = "Kotatsu-Redo (Fork)",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground
@@ -258,7 +267,7 @@ internal fun startNativeSplashAnimation(): Thread? {
         val barWidth = 220
         val barHeight = 4
         val barX = (bounds.width - barWidth) / 2
-        val barY = bounds.height - 28
+        val barY = bounds.height - 32
         var step = 0
 
         try {

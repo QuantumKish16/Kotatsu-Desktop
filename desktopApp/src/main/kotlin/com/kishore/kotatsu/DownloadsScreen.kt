@@ -155,8 +155,16 @@ fun DownloadsScreen(
             Column {
                 Text("Downloads & Offline Library", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 val mb = storageBytes / (1024.0 * 1024.0)
+                val rawDir = downloadManager.defaultDownloadsDir.absolutePath
+                val homeDir = System.getProperty("user.home").orEmpty()
+                val safeDirDisplay = if (homeDir.isNotBlank() && rawDir.startsWith(homeDir, ignoreCase = true)) {
+                    val prefix = if (System.getProperty("os.name").orEmpty().contains("win", ignoreCase = true)) "%USERPROFILE%" else "~"
+                    prefix + rawDir.substring(homeDir.length)
+                } else {
+                    rawDir
+                }
                 Text(
-                    text = "${completedDownloads.size} offline series • ${"%.1f".format(mb)} MB used • ${downloadManager.defaultDownloadsDir.absolutePath}",
+                    text = "${completedDownloads.size} offline series • ${"%.1f".format(mb)} MB used • $safeDirDisplay",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -310,7 +318,7 @@ fun DownloadsScreen(
                                                 color = MaterialTheme.colorScheme.secondary
                                             )
                                             Text(
-                                                text = task.errorMessage ?: "Unknown error",
+                                                text = task.errorMessage?.takeIf { it.isNotBlank() } ?: "Download failed (no details)",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.error,
                                                 fontWeight = FontWeight.SemiBold

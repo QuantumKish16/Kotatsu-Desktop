@@ -1,16 +1,14 @@
-# Kotatsu Desktop – Complete Windows Edition Release Notes
+# Kotatsu-Redo (Fork) v0.4.8 – Windows Release Notes
 
-## Highlights
-- **Modern Windows Desktop Shell**: Collapsible left sidebar (Home, Browse, Sources, Library, Categories, Updates, Downloads, History, Bookmarks, Trackers, Statistics, Settings), top toolbar with global search, active download indicator, update badge, and quick theme switcher.
-- **Customizable Home Dashboard**: Continue Reading, Recently Updated, Recently Read, Bookmarked Pages, Active Downloads, Popular Manga, Recently Added, Latest Chapters, Active Sources, and Reading Statistics—with show/hide and section reordering.
-- **Source Health Monitoring**: Dedicated **Sources** screen with search/filter, enable/disable toggles, and live latency/availability health checks.
-- **Page Bookmarks & Categories**: Bookmark any page inside the reader and jump back to it from **Bookmarks**; create, rename, reorder, and delete **Categories**.
-- **Enhanced Desktop Reader**: Added `Fit Height`, 90° image rotation, page bookmark toggle, and full keyboard navigation (`Left/Right`, `PageUp/PageDown`, `Home/End`, `Space`, `F`/`F11`, `Esc`, `Ctrl++/-/0`, `N/P`, `H`).
-- **Enhanced Download Manager**: Configurable concurrent downloads (1–6), custom download directory, download speed (KB/s / MB/s) & size tracking, queue persistence across restarts, download history, `.cbz`/`.zip` import, `.cbz` export, and corrupted download verification.
-- **Windows Integration**: Persists window size, position, last active tab, and sidebar state; supports Windows System Theme detection (`AppsUseLightTheme`) and accent color customization.
+## Overview
+- **Branding & Identity**: Rebranded visible desktop branding, taskbar/tray titles, splash screen, shortcuts, and Windows Apps & Features metadata to **Kotatsu-Redo (Fork)** while keeping `%USERPROFILE%\.kotatsu-desktop` and MSI `UpgradeCode` compatibility intact.
+- **About & Upstream Attribution**: Added a complete offline **About Kotatsu-Redo (Fork)** screen crediting the upstream **Kotatsu-Redo** project (`https://github.com/Kotatsu-Redo/Kotatsu-Redo`), verified contributors, open-source libraries, and the fork repository (`https://github.com/margacis2/Kotatsu-Desktop`).
+- **AI Manga Colorization (ONNX Runtime)**: Supports optional local CPU/DirectML ONNX colorization models across 3 resource tiers, 8 visual color styles, reference color palette hints, before/after comparison slider/side-by-side preview, cached output toggles, and colorized chapter `.cbz` export.
+- **Advanced Desktop Reader & Panel View**: Supports Single Page, Double-Page Spread, Webtoon/Vertical Scroll (with rotation & orientation controls), Horizontal Strip, and AI-assisted Panel View with RTL/LTR reading order and manual boundary overlay.
+- **Windows Integration & Installer**: Working `0.4.7 → 0.4.8` MSI upgrades with downgrade protection (`JpPreventDowngrading`), shared Back/`Backspace`/`Alt+Left`/`Escape` debounced navigation, multi-resolution `.ico` assets, and standalone Portable ZIP builds.
 
 ## Build & Installation
 - **Run from source**: `.\gradlew :desktopApp:run`
 - **Run tests**: `.\gradlew :shared:jvmTest`
-- **Build Portable Windows App**: `.\gradlew :desktopApp:createDistributable` (output in `desktopApp/build/compose/binaries/main/app/KotatsuDesktop`)
-- **Build Windows MSI Installer** *(requires WiX Toolset 3.x)*: `.\gradlew :desktopApp:packageMsi`
+- **Build Portable Windows App**: `.\gradlew :desktopApp:createDistributable` (output in `desktopApp/build/compose/releases/main/app/KotatsuDesktop`)
+- **Build Windows MSI Installer** *(requires WiX Toolset 3.x)*: `.\gradlew :desktopApp:packageMsi` (output in `desktopApp/build/compose/releases/main/msi`)

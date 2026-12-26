@@ -67,7 +67,7 @@ object StartupManager {
 
                 if (enabled) {
                     val cmd = resolveLaunchCommand()
-                        ?: error("Could not locate installed Kotatsu Desktop .exe or .jar")
+                        ?: error("Could not locate installed Kotatsu-Redo (Fork) .exe or .jar")
                     val vbsEscaped = cmd.replace("\"", "\"\"")
                     vbsFile.writeText(
                         """
@@ -85,12 +85,12 @@ object StartupManager {
                 val autostartDir = File(System.getProperty("user.home"), ".config/autostart").apply { mkdirs() }
                 val desktopFile = File(autostartDir, "kotatsu-desktop.desktop")
                 if (enabled) {
-                    val cmd = resolveLaunchCommand() ?: error("Could not locate Kotatsu Desktop executable")
+                    val cmd = resolveLaunchCommand() ?: error("Could not locate Kotatsu-Redo (Fork) executable")
                     desktopFile.writeText(
                         """
                         [Desktop Entry]
                         Type=Application
-                        Name=Kotatsu Desktop
+                        Name=Kotatsu-Redo (Fork)
                         Exec=$cmd
                         X-GNOME-Autostart-enabled=true
                         """.trimIndent()

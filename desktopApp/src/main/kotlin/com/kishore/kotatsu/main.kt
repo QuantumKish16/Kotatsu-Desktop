@@ -233,10 +233,10 @@ fun main(args: Array<String>) = application {
         Tray(
             state = trayState,
             icon = appIcon ?: fallbackTrayIcon,
-            tooltip = "Kotatsu Desktop (Background Updates Active)",
+            tooltip = "Kotatsu-Redo (Fork) (Background Updates Active)",
             onAction = { restoreMainWindow() },
             menu = {
-                Item("Open Kotatsu Desktop", onClick = { restoreMainWindow() })
+                Item("Open Kotatsu-Redo (Fork)", onClick = { restoreMainWindow() })
                 Separator()
                 Item("Quit Completely", onClick = {
                     exitApplication()
@@ -258,7 +258,7 @@ fun main(args: Array<String>) = application {
         state = windowState,
         undecorated = true,
         icon = appIcon,
-        title = "Kotatsu Desktop",
+        title = "Kotatsu-Redo (Fork)",
     ) {
         SideEffect { awtWindowRef = window }
         var availableAppUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
@@ -347,7 +347,7 @@ fun main(args: Array<String>) = application {
                 if (update != null && update.versionTag != appSettings.skippedAppVersion) {
                     availableAppUpdate = update
                     DesktopNotifier.notifyNewChapters(
-                        title = "Kotatsu Desktop Update Available",
+                        title = "Kotatsu-Redo (Fork) Update Available",
                         message = "${update.title} (${update.versionTag}) is ready to download!"
                     )
                 }
@@ -432,13 +432,13 @@ fun main(args: Array<String>) = application {
                                         if (appIcon != null) {
                                             Image(
                                                 painter = appIcon,
-                                                contentDescription = "Kotatsu Logo",
+                                                contentDescription = "Kotatsu-Redo (Fork) Logo",
                                                 modifier = Modifier.size(18.dp).clip(RoundedCornerShape(4.dp))
                                             )
                                         } else {
                                             Icon(
                                                 imageVector = Icons.AutoMirrored.Rounded.MenuBook,
-                                                contentDescription = "Kotatsu Logo",
+                                                contentDescription = "Kotatsu-Redo (Fork) Logo",
                                                 tint = MaterialTheme.colorScheme.primary,
                                                 modifier = Modifier.size(18.dp)
                                             )
@@ -453,7 +453,7 @@ fun main(args: Array<String>) = application {
                                         }
                                     }
                                     Text(
-                                        text = "Kotatsu Desktop",
+                                        text = "Kotatsu-Redo (Fork)",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.weight(1f)
@@ -559,28 +559,29 @@ fun main(args: Array<String>) = application {
                     }
 
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        val readyStore = userStore
-                        val readyService = preloadedService
+                        val readyPair = if (userStore != null && preloadedService != null) {
+                            userStore!! to preloadedService!!
+                        } else null
                         androidx.compose.animation.Crossfade(
-                            targetState = readyStore != null && readyService != null,
+                            targetState = readyPair,
                             animationSpec = androidx.compose.animation.core.tween(durationMillis = 220),
                             label = "StartupCrossfade"
-                        ) { isReady ->
-                            if (!isReady) {
+                        ) { pair ->
+                            if (pair == null) {
                                 AppSplashScreen(
                                     appIcon = appIcon,
                                     statusText = startupStatus
                                 )
                             } else {
                                 KotatsuApp(
-                                    userStore = readyStore!!,
-                                    preloadedService = readyService!!,
+                                    userStore = pair.first,
+                                    preloadedService = pair.second,
                                     appSettings = appSettings,
                                     isFullscreen = isBorderlessFullscreen,
                                     onToggleFullscreen = { toggleTrueFullscreen() },
                                     onReadingStateChanged = { isReadingChapter = it },
                                     onSettingsChanged = { updated ->
-                                        readyStore.updateSettings(updated)
+                                        pair.first.updateSettings(updated)
                                         appSettings = updated
                                     }
                                 )
@@ -690,8 +691,7 @@ fun main(args: Array<String>) = application {
                 ChristmasSnowOverlay()
             }
         }
-                if (showAppUpdateDialog && availableAppUpdate != null) {
-                    val update = availableAppUpdate!!
+                availableAppUpdate?.takeIf { showAppUpdateDialog }?.let { update ->
                     AlertDialog(
                         onDismissRequest = { showAppUpdateDialog = false },
                         title = {

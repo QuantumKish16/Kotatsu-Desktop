@@ -31,7 +31,7 @@ object DesktopNotifier {
                     g.fillOval(1, 1, 14, 14)
                     g.dispose()
                 }
-                TrayIcon(img, "Kotatsu Desktop").apply {
+                TrayIcon(img, "Kotatsu-Redo (Fork)").apply {
                     isImageAutoSize = true
                     tray.add(this)
                 }.also { fallbackTrayIcon = it }

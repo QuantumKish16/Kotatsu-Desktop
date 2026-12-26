@@ -1,5 +1,5 @@
 name: Bug Report
-description: Report a crash, UI glitch, or unexpected behavior in Kotatsu Desktop
+description: Report a crash, UI glitch, or unexpected behavior in Kotatsu-Redo (Fork)
 title: "[Bug] "
 labels: ["bug"]
 body:
@@ -34,10 +34,9 @@ body:
     attributes:
       label: App Version
       options:
-        - "0.4.2"
-        - "0.4.1"
-        - "0.4.0"
-        - "0.3.0"
+        - "0.4.8"
+        - "0.4.7"
+        - "0.4.6"
     validations:
       required: true
 

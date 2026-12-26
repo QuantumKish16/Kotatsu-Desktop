@@ -156,6 +156,7 @@ fun SavedLibraryScreen(
         var selectedCategoryId by remember { mutableStateOf<String?>(null) } // null = All, "__UNCATEGORIZED__" = Uncategorized
         var showNewCategoryDialog by remember { mutableStateOf(false) }
         var assignCategoriesTarget by remember { mutableStateOf<SavedManga?>(null) }
+        var previewImage by remember { mutableStateOf<PreviewImageItem?>(null) }
         val categories = remember(cacheRefreshTick) { userStore.getCategories() }
         val categoryNameMap = remember(categories) { categories.associate { it.id to it.name } }
         val uncategorizedCount = remember(items, categoryNameMap) {
@@ -348,6 +349,12 @@ fun SavedLibraryScreen(
                                 cacheRefreshTick++
                                 onOpenManga(saved)
                             },
+                            onViewCover = {
+                                val url = saved.largeCoverUrl ?: saved.coverUrl
+                                if (!url.isNullOrBlank()) {
+                                    previewImage = PreviewImageItem(saved.title, url, saved.publicUrl)
+                                }
+                            },
                             onDataChanged = {
                                 cacheRefreshTick++
                                 onDataChanged()
@@ -478,6 +485,12 @@ fun SavedLibraryScreen(
                                 cacheRefreshTick++
                                 onOpenManga(saved)
                             },
+                            onViewCover = {
+                                val url = saved.largeCoverUrl ?: saved.coverUrl
+                                if (!url.isNullOrBlank()) {
+                                    previewImage = PreviewImageItem(saved.title, url, saved.publicUrl)
+                                }
+                            },
                             onDataChanged = {
                                 cacheRefreshTick++
                                 onDataChanged()
@@ -561,6 +574,9 @@ fun SavedLibraryScreen(
                 }
             )
         }
+        previewImage?.let { item ->
+            ImagePreviewDialog(images = listOf(item), onDismiss = { previewImage = null })
+        }
     }
 }
 
@@ -572,6 +588,7 @@ internal fun FavoriteItemContextMenu(
     userStore: UserDataStore,
     onDismiss: () -> Unit,
     onOpen: () -> Unit,
+    onViewCover: () -> Unit = {},
     onDataChanged: () -> Unit,
     onManageCategories: () -> Unit
 ) {
@@ -585,6 +602,17 @@ internal fun FavoriteItemContextMenu(
                 onDismiss()
                 onOpen()
             })
+        val cover = saved.largeCoverUrl ?: saved.coverUrl
+        if (!cover.isNullOrBlank()) {
+            DropdownMenuItem(
+                leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
+                text = { Text("View Cover Image") },
+                onClick = {
+                    onDismiss()
+                    onViewCover()
+                }
+            )
+        }
         DropdownMenuItem(
             leadingIcon = { Icon(Icons.Rounded.DoneAll, contentDescription = null) },
             text = { Text("Clear NEW Badge") },

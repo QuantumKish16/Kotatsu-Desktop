@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -97,6 +98,7 @@ internal fun HomeScreen(
     val visibleSections = remember(sectionsOrder, appSettings.hiddenHomeSections) {
         sectionsOrder.filter { it !in appSettings.hiddenHomeSections }
     }
+    val isListView = appSettings.homeViewMode == "LIST"
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Header bar
@@ -119,7 +121,37 @@ internal fun HomeScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                ) {
+                    Row(modifier = Modifier.padding(2.dp)) {
+                        IconButton(
+                            modifier = Modifier.size(32.dp),
+                            onClick = { onSettingsChanged(appSettings.copy(homeViewMode = "GRID")) }
+                        ) {
+                            Icon(
+                                Icons.Rounded.GridView,
+                                contentDescription = "Grid View",
+                                tint = if (!isListView) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            modifier = Modifier.size(32.dp),
+                            onClick = { onSettingsChanged(appSettings.copy(homeViewMode = "LIST")) }
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ViewList,
+                                contentDescription = "List View",
+                                tint = if (isListView) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
                 OutlinedButton(
                     onClick = { onNavigateTab(AppTab.BROWSE) },
                     shape = RoundedCornerShape(8.dp)
@@ -156,9 +188,23 @@ internal fun HomeScreen(
                                     onNavigateTab(AppTab.HISTORY)
                                 }
                                 Spacer(Modifier.height(10.dp))
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    items(continueItems, key = { it.manga.id }) { entry ->
-                                        ContinueReadingCard(entry = entry, onClick = { onResumeHistory(entry) })
+                                if (isListView) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        continueItems.forEach { entry ->
+                                            HomeListMangaRow(
+                                                title = entry.manga.title,
+                                                coverUrl = entry.manga.coverUrl,
+                                                subtitle = "${entry.lastChapterTitle} • Page ${entry.lastPageIndex + 1}",
+                                                meta = "${entry.manga.sourceName} • ${entry.readChapterIds.size} ch read",
+                                                onClick = { onResumeHistory(entry) }
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        items(continueItems, key = { it.manga.id }) { entry ->
+                                            ContinueReadingCard(entry = entry, onClick = { onResumeHistory(entry) })
+                                        }
                                     }
                                 }
                             }
@@ -173,13 +219,28 @@ internal fun HomeScreen(
                                     onNavigateTab(AppTab.UPDATES)
                                 }
                                 Spacer(Modifier.height(10.dp))
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    items(updated, key = { it.id }) { saved ->
-                                        CompactSavedMangaCard(
-                                            saved = saved,
-                                            badge = "+${saved.newChaptersCount}",
-                                            onClick = { onOpenSavedManga(saved) }
-                                        )
+                                if (isListView) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        updated.forEach { saved ->
+                                            HomeListMangaRow(
+                                                title = saved.title,
+                                                coverUrl = saved.coverUrl,
+                                                subtitle = "+${saved.newChaptersCount} new chapter(s)",
+                                                meta = "${saved.sourceName} • ${saved.authors.joinToString().ifBlank { "Unknown author" }}",
+                                                badge = "+${saved.newChaptersCount}",
+                                                onClick = { onOpenSavedManga(saved) }
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        items(updated, key = { it.id }) { saved ->
+                                            CompactSavedMangaCard(
+                                                saved = saved,
+                                                badge = "+${saved.newChaptersCount}",
+                                                onClick = { onOpenSavedManga(saved) }
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -191,13 +252,27 @@ internal fun HomeScreen(
                             item(key = "RECENTLY_READ") {
                                 HomeSectionHeader("Recently Read") { onNavigateTab(AppTab.HISTORY) }
                                 Spacer(Modifier.height(10.dp))
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    items(historyList.take(12), key = { "rr_${it.manga.id}" }) { entry ->
-                                        CompactSavedMangaCard(
-                                            saved = entry.manga,
-                                            subtitle = entry.lastChapterTitle,
-                                            onClick = { onOpenSavedManga(entry.manga) }
-                                        )
+                                if (isListView) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        historyList.take(8).forEach { entry ->
+                                            HomeListMangaRow(
+                                                title = entry.manga.title,
+                                                coverUrl = entry.manga.coverUrl,
+                                                subtitle = "${entry.lastChapterTitle} • Page ${entry.lastPageIndex + 1}",
+                                                meta = entry.manga.sourceName,
+                                                onClick = { onOpenSavedManga(entry.manga) }
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        items(historyList.take(12), key = { "rr_${it.manga.id}" }) { entry ->
+                                            CompactSavedMangaCard(
+                                                saved = entry.manga,
+                                                subtitle = entry.lastChapterTitle,
+                                                onClick = { onOpenSavedManga(entry.manga) }
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -298,31 +373,47 @@ internal fun HomeScreen(
                                     Text("Could not load popular manga: $popularError", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                                 }
                                 popularManga.isNotEmpty() && popularSource != null -> {
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        items(popularManga, key = { it.id }) { manga ->
-                                            Surface(
-                                                modifier = Modifier
-                                                    .width(135.dp)
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .clickable { onOpenManga(manga, popularSource!!) },
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                                            ) {
-                                                Column {
-                                                    AsyncImage(
-                                                        model = manga.coverUrl,
-                                                        contentDescription = manga.title,
-                                                        contentScale = ContentScale.Crop,
-                                                        modifier = Modifier.fillMaxWidth().height(185.dp)
-                                                    )
-                                                    Text(
-                                                        text = manga.title,
-                                                        maxLines = 2,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        modifier = Modifier.padding(8.dp)
-                                                    )
+                                    val activePopSource = popularSource!!
+                                    if (isListView) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            popularManga.take(10).forEach { manga ->
+                                                HomeListMangaRow(
+                                                    title = manga.title,
+                                                    coverUrl = manga.coverUrl,
+                                                    subtitle = manga.authors.joinToString().ifBlank { "Unknown author" },
+                                                    meta = "${activePopSource.title} • ${manga.state?.name ?: "Ongoing"}",
+                                                    badge = if (manga.rating > 0f) String.format("%.1f★", manga.rating * 5f) else null,
+                                                    onClick = { onOpenManga(manga, activePopSource) }
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            items(popularManga, key = { it.id }) { manga ->
+                                                Surface(
+                                                    modifier = Modifier
+                                                        .width(135.dp)
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .clickable { onOpenManga(manga, activePopSource) },
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                                                ) {
+                                                    Column {
+                                                        AsyncImage(
+                                                            model = manga.coverUrl,
+                                                            contentDescription = manga.title,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxWidth().height(185.dp)
+                                                        )
+                                                        Text(
+                                                            text = manga.title,
+                                                            maxLines = 2,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            modifier = Modifier.padding(8.dp)
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -338,9 +429,23 @@ internal fun HomeScreen(
                             item(key = "RECENTLY_ADDED") {
                                 HomeSectionHeader("Recently Added to Library") { onNavigateTab(AppTab.FAVORITES) }
                                 Spacer(Modifier.height(10.dp))
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    items(added, key = { "add_${it.id}" }) { saved ->
-                                        CompactSavedMangaCard(saved = saved, onClick = { onOpenSavedManga(saved) })
+                                if (isListView) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        added.forEach { saved ->
+                                            HomeListMangaRow(
+                                                title = saved.title,
+                                                coverUrl = saved.coverUrl,
+                                                subtitle = saved.authors.joinToString().ifBlank { "Unknown author" },
+                                                meta = "${saved.sourceName} • ${saved.stateName ?: "Library"}",
+                                                onClick = { onOpenSavedManga(saved) }
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        items(added, key = { "add_${it.id}" }) { saved ->
+                                            CompactSavedMangaCard(saved = saved, onClick = { onOpenSavedManga(saved) })
+                                        }
                                     }
                                 }
                             }
@@ -600,6 +705,49 @@ private fun CompactSavedMangaCard(
                 Text(saved.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
                 if (!subtitle.isNullOrBlank()) {
                     Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeListMangaRow(
+    title: String,
+    coverUrl: String?,
+    subtitle: String,
+    meta: String,
+    badge: String? = null,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+    ) {
+        Row(
+            modifier = Modifier.padding(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AsyncImage(
+                model = coverUrl,
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(48.dp, 68.dp).clip(RoundedCornerShape(6.dp))
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                Text(meta, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (!badge.isNullOrBlank()) {
+                Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(6.dp)) {
+                    Text(badge, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                 }
             }
         }

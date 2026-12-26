@@ -1,6 +1,6 @@
-# Feature Parity Report: Kotatsu-Redo (Android) vs Kotatsu Desktop (Windows)
+# Feature Parity Report: Kotatsu-Redo (Android) vs Kotatsu-Redo (Fork) (Windows)
 
-| Category | Feature | Android (`Kotatsu-Redo`) | Windows (`Kotatsu Desktop`) | Notes |
+| Category | Feature | Android (`Kotatsu-Redo`) | Windows (`Kotatsu-Redo (Fork)`) | Notes |
 | :--- | :--- | :---: | :---: | :--- |
 | **Architecture** | `kotatsu-parsers-redo` source engine | ✅ | ✅ | Shared JVM parser library via JitPack |
 | | Native UI without emulator/WebView | ✅ (Android Views/Compose) | ✅ (Compose Multiplatform) | Hardware-accelerated Skiko/Direct3D + Software fallback |

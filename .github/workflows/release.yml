@@ -22,16 +22,20 @@ jobs:
       - name: Build Minified Windows MSI, Portable & JAR
         run: ./gradlew :desktopApp:packageReleaseMsi :desktopApp:createReleaseDistributable :desktopApp:packageReleaseUberJarForCurrentOS
 
-      - name: Zip Portable Windows Build
+      - name: Package Windows Release Artifacts
         shell: pwsh
-        run: Compress-Archive -Path "desktopApp/build/compose/binaries/main-release/app/*" -DestinationPath "KotatsuDesktop-Windows-Portable.zip"
+        run: |
+          $ver = "0.4.8"
+          $msi = Get-ChildItem "desktopApp/build/compose/releases/main-release/msi/*.msi" | Select-Object -First 1
+          Copy-Item $msi.FullName "Kotatsu-Redo-Fork-$ver-Windows-x64.msi" -Force
+          Compress-Archive -Path "desktopApp/build/compose/releases/main-release/app/KotatsuDesktop" -DestinationPath "Kotatsu-Redo-Fork-$ver-Windows-x64-Portable.zip" -Force
 
       - name: Upload Windows Artifacts
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            desktopApp/build/compose/binaries/main-release/msi/*.msi
-            KotatsuDesktop-Windows-Portable.zip
+            Kotatsu-Redo-Fork-*-Windows-x64.msi
+            Kotatsu-Redo-Fork-*-Windows-x64-Portable.zip
             desktopApp/build/compose/jars/*-release.jar
 
   build-linux:

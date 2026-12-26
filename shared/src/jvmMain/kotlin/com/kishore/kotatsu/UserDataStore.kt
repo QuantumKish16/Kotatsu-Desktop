@@ -261,6 +261,7 @@ data class AppSettings(
     val accentColorHex: Long = 0xFF0078D4,
     val gridCoverSizeDp: Int = 155,
     val libraryListMode: Boolean = false,
+    val homeViewMode: String = "GRID", // GRID or LIST
     val customDownloadDir: String = "",
     val maxConcurrentDownloads: Int = 2,
     val autoCleanupReadDownloads: Boolean = false,
@@ -287,6 +288,24 @@ data class AppSettings(
         "READING_STATS"
     ),
     val hiddenHomeSections: Set<String> = emptySet(),
+    // AI ONNX Colorization Settings
+    val colorizationModelId: String = "manga_colorizer_v2_int8",
+    val colorizationStyle: String = "NATURAL_ANIME",
+    val colorizationContentPreset: String = "AUTO",
+    val colorizationLongSide: Int = 576,
+    val colorizationReferencePath: String = "",
+    val colorizationCustomSaturation: Float = 1.0f,
+    val colorizationCustomContrast: Float = 1.0f,
+    val colorizationCustomBrightness: Float = 0.0f,
+    val colorizationCustomTemperature: Float = 0.0f,
+    val colorizationSkinColorHex: Long = 0xFFF5C9A6,
+    val colorizationHairColorHex: Long = 0xFF5B4A6A,
+    val colorizationBgColorHex: Long = 0xFF7FA6C9,
+    val colorizationCpuThreads: Int = 4,
+    val colorizationPreferGpu: Boolean = true,
+    val colorizationPreserveLineArt: Boolean = true,
+    val colorizationAutoDownloaded: Boolean = false,
+    val panelOnboardingSeen: Boolean = false,
 )
 
 @Serializable
@@ -424,24 +443,70 @@ class UserDataStore(
         saveToDisk()
     }
 
+    @Synchronized
     fun clearHistory() {
-        currentData = currentData.copy(history = emptyList())
+        val now = System.currentTimeMillis()
+        val deletedMap = currentData.settings.deletedHistoryIds.toMutableMap()
+        currentData.history.forEach { deletedMap[it.manga.id] = now }
+        currentData = currentData.copy(
+            history = emptyList(),
+            settings = currentData.settings.copy(deletedHistoryIds = deletedMap)
+        )
         saveToDisk()
     }
 
     fun getStoragePath(): String = dataFile.absolutePath
 
     private fun loadFromDisk(): KotatsuBackupData {
-        if (!dataFile.exists()) return KotatsuBackupData()
+        if (!dataFile.exists()) {
+            val backupFile = File(appDir, "userdata.json.bak")
+            if (backupFile.exists()) {
+                return runCatching { json.decodeFromString<KotatsuBackupData>(backupFile.readText()) }
+                    .getOrDefault(KotatsuBackupData())
+            }
+            return KotatsuBackupData()
+        }
         return runCatching {
             json.decodeFromString<KotatsuBackupData>(dataFile.readText())
-        }.getOrDefault(KotatsuBackupData())
+        }.getOrElse {
+            val backupFile = File(appDir, "userdata.json.bak")
+            if (backupFile.exists()) {
+                runCatching { json.decodeFromString<KotatsuBackupData>(backupFile.readText()) }
+                    .getOrDefault(KotatsuBackupData())
+            } else {
+                KotatsuBackupData()
+            }
+        }
     }
 
+    @Synchronized
     private fun saveToDisk() {
         runCatching {
-            dataFile.writeText(json.encodeToString(currentData))
-        }.onFailure { it.printStackTrace() }
+            val serialized = json.encodeToString(currentData)
+            val tmpFile = File(appDir, "userdata.json.tmp")
+            val bakFile = File(appDir, "userdata.json.bak")
+            tmpFile.writeText(serialized)
+            if (dataFile.exists()) {
+                runCatching { dataFile.copyTo(bakFile, overwrite = true) }
+            }
+            runCatching {
+                java.nio.file.Files.move(
+                    tmpFile.toPath(),
+                    dataFile.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE
+                )
+            }.getOrElse {
+                java.nio.file.Files.move(
+                    tmpFile.toPath(),
+                    dataFile.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                )
+            }
+        }.onFailure {
+            runCatching { dataFile.writeText(json.encodeToString(currentData)) }
+                .onFailure { err -> err.printStackTrace() }
+        }
     }
 
     fun getFavorites(): List<SavedManga> = currentData.favorites.sortedByDescending { it.addedAt }
@@ -479,6 +544,7 @@ class UserDataStore(
 
 
     @OptIn(DirectParsersAccess::class)
+    @Synchronized
     fun recordReadingProgress(
         manga: Manga,
         source: MangaParserSource,
@@ -497,7 +563,12 @@ class UserDataStore(
             updatedAt = System.currentTimeMillis()
         )
         val otherEntries = currentData.history.filterNot { it.manga.id == manga.id }
-        currentData = currentData.copy(history = listOf(newEntry) + otherEntries)
+        currentData = currentData.copy(
+            history = listOf(newEntry) + otherEntries,
+            settings = currentData.settings.copy(
+                deletedHistoryIds = currentData.settings.deletedHistoryIds - manga.id
+            )
+        )
         saveToDisk()
     }
 
@@ -638,12 +709,42 @@ class UserDataStore(
         saveToDisk()
     }
 
+    @Synchronized
     fun removeFromHistory(mangaId: Long) {
         currentData = currentData.copy(
             history = currentData.history.filterNot { it.manga.id == mangaId },
             settings = currentData.settings.copy(
                 deletedHistoryIds = currentData.settings.deletedHistoryIds + (mangaId to System.currentTimeMillis())
             )
+        )
+        saveToDisk()
+    }
+
+    @Synchronized
+    fun removeHistoryEntries(mangaIds: Set<Long>) {
+        if (mangaIds.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val deletedMap = currentData.settings.deletedHistoryIds.toMutableMap()
+        mangaIds.forEach { deletedMap[it] = now }
+        currentData = currentData.copy(
+            history = currentData.history.filterNot { it.manga.id in mangaIds },
+            settings = currentData.settings.copy(deletedHistoryIds = deletedMap)
+        )
+        saveToDisk()
+    }
+
+    @Synchronized
+    fun restoreHistoryEntries(entries: List<ReadingHistoryEntry>) {
+        if (entries.isEmpty()) return
+        val byId = currentData.history.associateBy { it.manga.id }.toMutableMap()
+        val deletedMap = currentData.settings.deletedHistoryIds.toMutableMap()
+        entries.forEach { entry ->
+            byId[entry.manga.id] = entry
+            deletedMap.remove(entry.manga.id)
+        }
+        currentData = currentData.copy(
+            history = byId.values.sortedByDescending { it.updatedAt },
+            settings = currentData.settings.copy(deletedHistoryIds = deletedMap)
         )
         saveToDisk()
     }

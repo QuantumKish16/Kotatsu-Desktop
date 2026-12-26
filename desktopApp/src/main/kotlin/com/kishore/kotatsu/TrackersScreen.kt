@@ -28,7 +28,8 @@ internal fun TrackersScreen(
     appSettings: AppSettings,
     onSettingsChanged: (AppSettings) -> Unit,
     onOpenSavedManga: (SavedManga) -> Unit,
-    onOpenTrackerSettings: () -> Unit
+    onOpenTrackerSettings: () -> Unit,
+    lanSyncServer: LocalLanSyncServer? = null
 ) {
     val scope = rememberCoroutineScope()
     var bindingsMap by remember { mutableStateOf(userStore.getAllTrackedBindings()) }
@@ -162,6 +163,63 @@ internal fun TrackersScreen(
             Spacer(Modifier.height(10.dp))
             Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(8.dp)) {
                 Text(it, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.fillMaxWidth().padding(12.dp), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+
+        lanSyncServer?.let { srv ->
+            val lanStatus by srv.status.collectAsState()
+            Spacer(Modifier.height(12.dp))
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.Wifi,
+                        null,
+                        tint = if (lanStatus.isRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Local Wi-Fi Sync Bridge (LAN)", fontWeight = FontWeight.SemiBold)
+                        if (lanStatus.isRunning) {
+                            Text(
+                                "Listening on ${lanStatus.endpointUrl} • Token: ${lanStatus.pairingToken.take(12)}...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                "Pairing URI: ${lanStatus.pairingUri}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else {
+                            Text(
+                                lanStatus.lastError ?: "Stopped • Start to sync directly with Kotatsu Android on the same Wi-Fi",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (lanStatus.lastError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    if (lanStatus.isRunning) {
+                        OutlinedButton(onClick = { srv.regenerateToken() }, shape = RoundedCornerShape(8.dp)) {
+                            Text("New Token")
+                        }
+                        Button(onClick = { srv.stop() }, shape = RoundedCornerShape(8.dp)) {
+                            Text("Stop")
+                        }
+                    } else {
+                        Button(onClick = { srv.start() }, shape = RoundedCornerShape(8.dp)) {
+                            Text("Start LAN Sync")
+                        }
+                    }
+                }
             }
         }
 

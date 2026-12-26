@@ -112,7 +112,7 @@ import kotlin.math.pow
 import kotlin.time.Duration.Companion.milliseconds
 
 
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, DirectParsersAccess::class)
 @Composable
 fun ReadingHistoryScreen(
     history: List<ReadingHistoryEntry>,
@@ -123,26 +123,216 @@ fun ReadingHistoryScreen(
     downloadManager: ChapterDownloadManager,
     onDataChanged: () -> Unit,
     onOpenEntry: (ReadingHistoryEntry) -> Unit,
+    onContinueReading: (ReadingHistoryEntry) -> Unit = onOpenEntry,
     showSnowCap: Boolean = false,
 ) {
     val historyListState = rememberLazyListState()
-    val groupedHistory = remember(history) {
-        history.groupBy { formatHistoryDateHeader(it.updatedAt) }
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedSourceFilter by remember { mutableStateOf<String?>(null) }
+    var selectedTypeFilter by remember { mutableStateOf("ALL") }
+    var localGridMode by remember(isCompactGrid) { mutableStateOf(isCompactGrid) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var showClearAllConfirm by remember { mutableStateOf(false) }
+    var undoDeletedEntries by remember { mutableStateOf<List<ReadingHistoryEntry>>(emptyList()) }
+    var previewImage by remember { mutableStateOf<PreviewImageItem?>(null) }
+
+    val availableSources = remember(history) {
+        history.map { it.manga.sourceName }.distinct().sorted()
+    }
+
+    val filteredHistory = remember(history, searchQuery, selectedSourceFilter, selectedTypeFilter) {
+        val q = searchQuery.trim().lowercase()
+        history.filter { entry ->
+            val matchesQuery = q.isBlank() ||
+                entry.manga.title.lowercase().contains(q) ||
+                entry.lastChapterTitle.lowercase().contains(q) ||
+                entry.manga.sourceName.lowercase().contains(q)
+            val matchesSource = selectedSourceFilter == null || entry.manga.sourceName == selectedSourceFilter
+            val srcObj = runCatching { MangaParserSource.valueOf(entry.manga.sourceName) }.getOrNull()
+            val matchesType = when (selectedTypeFilter) {
+                "ALL" -> true
+                "MANGA" -> srcObj?.contentType?.name == "MANGA"
+                "COMICS" -> srcObj?.contentType?.name == "COMICS"
+                "MANHWA" -> srcObj?.locale.equals("ko", ignoreCase = true) ||
+                    entry.manga.sourceName.contains("MANHWA", ignoreCase = true) ||
+                    entry.manga.sourceName.contains("WEBTOON", ignoreCase = true)
+                "MANHUA" -> srcObj?.locale.equals("zh", ignoreCase = true) ||
+                    entry.manga.sourceName.contains("MANHUA", ignoreCase = true)
+                else -> true
+            }
+            matchesQuery && matchesSource && matchesType
+        }
+    }
+
+    val groupedHistory = remember(filteredHistory) {
+        filteredHistory.groupBy { formatHistoryDateHeader(it.updatedAt) }
     }
     val downloadTasks by downloadManager.tasks.collectAsState()
+    val timeFormatter = remember {
+        java.time.format.DateTimeFormatter.ofPattern("HH:mm").withZone(java.time.ZoneId.systemDefault())
+    }
+
+    fun deleteEntriesWithUndo(entriesToDelete: List<ReadingHistoryEntry>) {
+        if (entriesToDelete.isEmpty()) return
+        undoDeletedEntries = entriesToDelete
+        userStore.removeHistoryEntries(entriesToDelete.map { it.manga.id }.toSet())
+        selectedIds = emptySet()
+        selectionMode = false
+        onDataChanged()
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        val gridColumns = (maxWidth / 175.dp).toInt().coerceAtLeast(2)
+        val gridColumns = (maxWidth / 185.dp).toInt().coerceAtLeast(2)
 
-        Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-            Text("Reading History", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Spacer(modifier = Modifier.height(12.dp))
+        Column(modifier = Modifier.fillMaxSize().padding(8.dp)) {
+            // Header + Action Toolbar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text("Reading History", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(
+                        "${filteredHistory.size} of ${history.size} series",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { localGridMode = !localGridMode }) {
+                        Icon(
+                            if (localGridMode) Icons.AutoMirrored.Rounded.ViewList else Icons.Rounded.GridView,
+                            contentDescription = "Toggle Grid/List"
+                        )
+                    }
+                    if (history.isNotEmpty()) {
+                        FilterChip(
+                            selected = selectionMode,
+                            onClick = {
+                                selectionMode = !selectionMode
+                                if (!selectionMode) selectedIds = emptySet()
+                            },
+                            label = { Text(if (selectionMode) "Cancel Select" else "Select") }
+                        )
+                        if (selectionMode) {
+                            OutlinedButton(onClick = {
+                                selectedIds = filteredHistory.map { it.manga.id }.toSet()
+                            }) { Text("Select All") }
+                            Button(
+                                enabled = selectedIds.isNotEmpty(),
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                onClick = {
+                                    val targets = history.filter { it.manga.id in selectedIds }
+                                    deleteEntriesWithUndo(targets)
+                                }
+                            ) { Text("Delete (${selectedIds.size})") }
+                        } else {
+                            OutlinedButton(onClick = { showClearAllConfirm = true }) {
+                                Icon(Icons.Rounded.DeleteSweep, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Clear All")
+                            }
+                        }
+                    }
+                }
+            }
 
-            if (history.isEmpty()) {
-                Text(
-                    text = "No reading history yet. Use the search bar above to find and read any manga!",
-                    style = MaterialTheme.typography.bodyMedium
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Search + Source/Type filters
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search history by title, chapter, or source...") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, null, modifier = Modifier.size(18.dp)) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
                 )
+                var sourceMenuOpen by remember { mutableStateOf(false) }
+                Box {
+                    FilterChip(
+                        selected = selectedSourceFilter != null,
+                        onClick = { sourceMenuOpen = true },
+                        label = {
+                            val label = selectedSourceFilter?.let {
+                                runCatching { MangaParserSource.valueOf(it).title }.getOrDefault(it)
+                            } ?: "All Sources"
+                            Text(label)
+                        }
+                    )
+                    DropdownMenu(expanded = sourceMenuOpen, onDismissRequest = { sourceMenuOpen = false }) {
+                        DropdownMenuItem(text = { Text("All Sources") }, onClick = {
+                            selectedSourceFilter = null
+                            sourceMenuOpen = false
+                        })
+                        availableSources.forEach { srcName ->
+                            val title = runCatching { MangaParserSource.valueOf(srcName).title }.getOrDefault(srcName)
+                            DropdownMenuItem(text = { Text(title) }, onClick = {
+                                selectedSourceFilter = srcName
+                                sourceMenuOpen = false
+                            })
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(listOf("ALL" to "All Types", "MANGA" to "Manga", "MANHWA" to "Manhwa", "MANHUA" to "Manhua", "COMICS" to "Comics")) { (key, label) ->
+                    FilterChip(
+                        selected = selectedTypeFilter == key,
+                        onClick = { selectedTypeFilter = key },
+                        label = { Text(label) }
+                    )
+                }
+            }
+
+            if (undoDeletedEntries.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Removed ${undoDeletedEntries.size} history item(s).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Row {
+                            TextButton(onClick = {
+                                userStore.restoreHistoryEntries(undoDeletedEntries)
+                                undoDeletedEntries = emptyList()
+                                onDataChanged()
+                            }) { Text("Undo") }
+                            TextButton(onClick = { undoDeletedEntries = emptyList() }) { Text("Dismiss") }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            if (filteredHistory.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = if (history.isEmpty()) {
+                            "No reading history yet. Open any manga and start reading!"
+                        } else {
+                            "No history entries match your current search/filters."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             } else {
                 LazyColumn(
                     state = historyListState,
@@ -160,7 +350,7 @@ fun ReadingHistoryScreen(
                             )
                         }
 
-                        if (isCompactGrid) {
+                        if (localGridMode) {
                             val rows = entriesForDate.chunked(gridColumns)
                             items(
                                 items = rows,
@@ -190,27 +380,46 @@ fun ReadingHistoryScreen(
                                         val isDownloaded = remember(entry.manga.id, downloadTasks) {
                                             downloadManager.hasDownloadedChapters(entry.manga.id)
                                         }
+                                        val isSelected = entry.manga.id in selectedIds
 
                                         Box(modifier = Modifier.weight(1f)) {
                                             Card(
                                                 modifier = Modifier.fillMaxWidth()
-                                                    .onPointerEvent(PointerEventType.Press) { event ->
-                                                        when {
-                                                            event.buttons.isSecondaryPressed -> showContextMenu = true
-                                                            event.buttons.isPrimaryPressed -> onOpenEntry(entry)
+                                                    .clickable {
+                                                        if (selectionMode) {
+                                                            selectedIds = if (isSelected) selectedIds - entry.manga.id else selectedIds + entry.manga.id
+                                                        } else {
+                                                            onContinueReading(entry)
                                                         }
-                                                    }) {
+                                                    }
+                                                    .onPointerEvent(PointerEventType.Press) { event ->
+                                                        if (event.buttons.isSecondaryPressed) {
+                                                            showContextMenu = true
+                                                        }
+                                                    }
+                                            ) {
                                                 Column(modifier = Modifier.padding(8.dp)) {
-                                                    MangaCoverWithBadge(
-                                                        coverUrl = entry.manga.coverUrl,
-                                                        title = entry.manga.title,
-                                                        newChaptersCount = newCount,
-                                                        refererUrl = entry.manga.publicUrl,
-                                                        isDownloaded = isDownloaded,
-                                                        progressFraction = if (cachedChapters.isNotEmpty()) progress else null,
-                                                        showSnowCap = showSnowCap,
-                                                        modifier = Modifier.fillMaxWidth().aspectRatio(0.68f).clip(RoundedCornerShape(8.dp))
-                                                    )
+                                                    Box {
+                                                        MangaCoverWithBadge(
+                                                            coverUrl = entry.manga.coverUrl,
+                                                            title = entry.manga.title,
+                                                            newChaptersCount = newCount,
+                                                            refererUrl = entry.manga.publicUrl,
+                                                            isDownloaded = isDownloaded,
+                                                            progressFraction = if (cachedChapters.isNotEmpty()) progress else null,
+                                                            showSnowCap = showSnowCap,
+                                                            modifier = Modifier.fillMaxWidth().aspectRatio(0.68f).clip(RoundedCornerShape(8.dp))
+                                                        )
+                                                        if (selectionMode) {
+                                                            Checkbox(
+                                                                checked = isSelected,
+                                                                onCheckedChange = { checked ->
+                                                                    selectedIds = if (checked) selectedIds + entry.manga.id else selectedIds - entry.manga.id
+                                                                },
+                                                                modifier = Modifier.align(Alignment.TopStart)
+                                                            )
+                                                        }
+                                                    }
                                                     Spacer(modifier = Modifier.height(6.dp))
                                                     Text(
                                                         text = entry.manga.title,
@@ -220,7 +429,7 @@ fun ReadingHistoryScreen(
                                                         overflow = TextOverflow.Ellipsis
                                                     )
                                                     Text(
-                                                        text = entry.lastChapterTitle,
+                                                        text = "${entry.lastChapterTitle} • P.${entry.lastPageIndex + 1}",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.primary,
                                                         maxLines = 1,
@@ -236,6 +445,14 @@ fun ReadingHistoryScreen(
                                                 service = service,
                                                 onDismiss = { showContextMenu = false },
                                                 onOpen = { onOpenEntry(entry) },
+                                                onContinueReading = { onContinueReading(entry) },
+                                                onViewCover = {
+                                                    val url = entry.manga.largeCoverUrl ?: entry.manga.coverUrl
+                                                    if (!url.isNullOrBlank()) {
+                                                        previewImage = PreviewImageItem(entry.manga.title, url, entry.manga.publicUrl)
+                                                    }
+                                                },
+                                                onRemoveWithUndo = { deleteEntriesWithUndo(listOf(entry)) },
                                                 onDataChanged = onDataChanged
                                             )
                                         }
@@ -245,11 +462,165 @@ fun ReadingHistoryScreen(
                                     }
                                 }
                             }
+                        } else {
+                            // LIST MODE (Previously missing!)
+                            items(
+                                items = entriesForDate,
+                                key = { entry -> "list_${dateHeader}_${entry.manga.id}" }
+                            ) { entry ->
+                                val cachedChapters = remember(entry.manga.id, entry.updatedAt) {
+                                    userStore.getCachedDetails(entry.manga.id)?.chapters.orEmpty()
+                                }
+                                val newCount = remember(entry.manga.id, entry.updatedAt) {
+                                    userStore.getNewChaptersCount(entry.manga.id)
+                                }
+                                val (_, _, progress) = remember(cachedChapters, entry) {
+                                    val pairs = cachedChapters.map { it.id to extractChapterNumber(it.number, it.title) }
+                                    computeSeriesProgress(
+                                        chaptersIdAndNum = pairs,
+                                        explicitReadIds = entry.readChapterIds,
+                                        lastChapterId = entry.lastChapterId
+                                    )
+                                }
+                                val isDownloaded = remember(entry.manga.id, downloadTasks) {
+                                    downloadManager.hasDownloadedChapters(entry.manga.id)
+                                }
+                                val sourceTitle = remember(entry.manga.sourceName) {
+                                    runCatching { MangaParserSource.valueOf(entry.manga.sourceName).title }
+                                        .getOrDefault(entry.manga.sourceName)
+                                }
+                                val isSelected = entry.manga.id in selectedIds
+                                var showContextMenu by remember { mutableStateOf(false) }
+
+                                Box {
+                                    Card(
+                                        modifier = Modifier.fillMaxWidth()
+                                            .clickable {
+                                                if (selectionMode) {
+                                                    selectedIds = if (isSelected) selectedIds - entry.manga.id else selectedIds + entry.manga.id
+                                                } else {
+                                                    onOpenEntry(entry)
+                                                }
+                                            }
+                                            .onPointerEvent(PointerEventType.Press) { event ->
+                                                if (event.buttons.isSecondaryPressed) {
+                                                    showContextMenu = true
+                                                }
+                                            }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            if (selectionMode) {
+                                                Checkbox(
+                                                    checked = isSelected,
+                                                    onCheckedChange = { checked ->
+                                                        selectedIds = if (checked) selectedIds + entry.manga.id else selectedIds - entry.manga.id
+                                                    }
+                                                )
+                                            }
+                                            MangaCoverWithBadge(
+                                                coverUrl = entry.manga.coverUrl,
+                                                title = entry.manga.title,
+                                                newChaptersCount = newCount,
+                                                refererUrl = entry.manga.publicUrl,
+                                                isDownloaded = isDownloaded,
+                                                progressFraction = if (cachedChapters.isNotEmpty()) progress else null,
+                                                showSnowCap = showSnowCap,
+                                                modifier = Modifier.width(62.dp).height(90.dp).clip(RoundedCornerShape(6.dp))
+                                            )
+                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Text(
+                                                    text = entry.manga.title,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "$sourceTitle • ${timeFormatter.format(java.time.Instant.ofEpochMilli(entry.updatedAt))}" +
+                                                        if (isDownloaded) " • Offline Ready" else "",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Text(
+                                                    text = "${entry.lastChapterTitle} • Page ${entry.lastPageIndex + 1}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                                if (cachedChapters.isNotEmpty()) {
+                                                    LinearProgressIndicator(
+                                                        progress = { progress.coerceIn(0f, 1f) },
+                                                        modifier = Modifier.fillMaxWidth(0.6f).height(4.dp).clip(RoundedCornerShape(2.dp))
+                                                    )
+                                                }
+                                            }
+                                            FilledTonalButton(
+                                                onClick = { onContinueReading(entry) },
+                                                shape = RoundedCornerShape(8.dp)
+                                            ) {
+                                                Icon(Icons.AutoMirrored.Rounded.MenuBook, null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Continue")
+                                            }
+                                            IconButton(onClick = { deleteEntriesWithUndo(listOf(entry)) }) {
+                                                Icon(Icons.Rounded.DeleteOutline, "Remove from history")
+                                            }
+                                        }
+                                    }
+
+                                    HistoryItemContextMenu(
+                                        expanded = showContextMenu,
+                                        entry = entry,
+                                        userStore = userStore,
+                                        service = service,
+                                        onDismiss = { showContextMenu = false },
+                                        onOpen = { onOpenEntry(entry) },
+                                        onContinueReading = { onContinueReading(entry) },
+                                        onViewCover = {
+                                            val url = entry.manga.largeCoverUrl ?: entry.manga.coverUrl
+                                            if (!url.isNullOrBlank()) {
+                                                previewImage = PreviewImageItem(entry.manga.title, url, entry.manga.publicUrl)
+                                            }
+                                        },
+                                        onRemoveWithUndo = { deleteEntriesWithUndo(listOf(entry)) },
+                                        onDataChanged = onDataChanged
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showClearAllConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearAllConfirm = false },
+            title = { Text("Clear Entire History?") },
+            text = { Text("This will remove all ${history.size} reading history entries. Your favorites, downloaded chapters, and metadata will not be deleted.") },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        undoDeletedEntries = history
+                        userStore.clearHistory()
+                        showClearAllConfirm = false
+                        onDataChanged()
+                    }
+                ) { Text("Clear All") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearAllConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    previewImage?.let { item ->
+        ImagePreviewDialog(images = listOf(item), onDismiss = { previewImage = null })
     }
 }
 
@@ -422,6 +793,11 @@ internal fun HistoryItemContextMenu(
     service: MangaService,
     onDismiss: () -> Unit,
     onOpen: () -> Unit,
+    onContinueReading: () -> Unit = onOpen,
+    onViewCover: () -> Unit = {},
+    onRemoveWithUndo: () -> Unit = {
+        userStore.removeFromHistory(entry.manga.id)
+    },
     onDataChanged: () -> Unit
 ) {
     val isFav = remember(expanded, entry.manga.id) { userStore.isFavorite(entry.manga.id) }
@@ -432,17 +808,42 @@ internal fun HistoryItemContextMenu(
         expanded = expanded, onDismissRequest = onDismiss, modifier = Modifier.width(240.dp)
     ) {
         DropdownMenuItem(
+            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null) },
+            text = { Text("Continue Reading") },
+            onClick = {
+                onDismiss()
+                onContinueReading()
+            }
+        )
+        DropdownMenuItem(
             leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null) },
             text = { Text("Open Manga") },
             onClick = {
                 onDismiss()
                 onOpen()
-            })
+            }
+        )
+        if (!entry.manga.coverUrl.isNullOrBlank()) {
+            DropdownMenuItem(
+                leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
+                text = { Text("View Cover Image") },
+                onClick = {
+                    onDismiss()
+                    onViewCover()
+                }
+            )
+        }
         DropdownMenuItem(
             leadingIcon = { Icon(Icons.Rounded.DoneAll, contentDescription = null) },
-            text = { Text("Clear NEW Badge") },
+            text = { Text("Mark All Read / Clear Badge") },
             onClick = {
                 userStore.clearFavoriteNewChapterBadge(entry.manga.id)
+                val manga = entry.manga.toKotatsuManga()
+                val src = runCatching { MangaParserSource.valueOf(entry.manga.sourceName) }.getOrNull()
+                val lastCached = userStore.getCachedDetails(entry.manga.id)?.chapters?.lastOrNull()?.toKotatsuChapter()
+                if (manga != null && src != null && lastCached != null) {
+                    userStore.recordReadingProgress(manga, src, lastCached, 0)
+                }
                 onDataChanged()
                 onDismiss()
             }
@@ -492,7 +893,7 @@ internal fun HistoryItemContextMenu(
                 Icons.Rounded.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error
             )
         }, text = { Text("Remove from History", color = MaterialTheme.colorScheme.error) }, onClick = {
-            userStore.removeFromHistory(entry.manga.id)
+            onRemoveWithUndo()
             onDataChanged()
             onDismiss()
         })

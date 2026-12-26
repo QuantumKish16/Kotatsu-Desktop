@@ -97,7 +97,7 @@ object TrackerSyncService {
                             const t = p.get('access_token');
                             if (t) {
                                 fetch('/token?access_token=' + encodeURIComponent(t))
-                                    .then(() => document.getElementById('msg').innerText = 'Connected to Kotatsu Desktop! You can close this tab.');
+                                    .then(() => document.getElementById('msg').innerText = 'Connected to Kotatsu-Redo (Fork)! You can close this tab.');
                             } else {
                                 fetch('/token?error=missing_token');
                                 document.getElementById('msg').innerText = 'AniList login canceled or failed.';
@@ -201,7 +201,7 @@ object TrackerSyncService {
                 server.accept().use { socket ->
                     val requestLine = socket.getInputStream().bufferedReader().readLine().orEmpty()
                     val html = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n" +
-                            "<h2>Connected to Kotatsu Desktop! You can close this tab.</h2>"
+                            "<h2>Connected to Kotatsu-Redo (Fork)! You can close this tab.</h2>"
                     socket.getOutputStream().write(html.toByteArray())
                     socket.getOutputStream().flush()
 
