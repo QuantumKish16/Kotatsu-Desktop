@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.luminance
 
 
 enum class AppThemeMode(val label: String, val isSeasonal: Boolean = false) {
+    SYSTEM("System (Windows)"),
     DARK("Dark"),
     LIGHT("Light"),
     AMOLED("AMOLED Black"),
@@ -38,15 +39,59 @@ enum class AppThemeMode(val label: String, val isSeasonal: Boolean = false) {
     CUSTOM("🎨 Custom")
 }
 
+fun isWindowsSystemDarkMode(): Boolean {
+    val os = System.getProperty("os.name").orEmpty().lowercase()
+    if (!os.contains("win")) return true
+    return runCatching {
+        val proc = ProcessBuilder(
+            "reg", "query",
+            "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+            "/v", "AppsUseLightTheme"
+        ).redirectErrorStream(true).start()
+        val out = proc.inputStream.bufferedReader().readText()
+        proc.waitFor()
+        // 0x0 = Dark mode, 0x1 = Light mode
+        !out.contains("0x1")
+    }.getOrDefault(true)
+}
+
 fun isChristmasSeason(today: LocalDate = LocalDate.now()): Boolean {
     return (today.monthValue == 12 && today.dayOfMonth >= 1) ||
             (today.monthValue == 1 && today.dayOfMonth <= 5)
 }
 
-fun resolveColorScheme(mode: AppThemeMode, settings: AppSettings = AppSettings()): ColorScheme = when (mode) {
-    AppThemeMode.DARK -> darkColorScheme()
-    AppThemeMode.LIGHT -> lightColorScheme()
+fun resolveColorScheme(mode: AppThemeMode, settings: AppSettings = AppSettings()): ColorScheme {
+    val accent = Color(settings.accentColorHex.toInt())
+    val effectiveMode = if (mode == AppThemeMode.SYSTEM) {
+        if (isWindowsSystemDarkMode()) AppThemeMode.DARK else AppThemeMode.LIGHT
+    } else mode
+    return when (effectiveMode) {
+    AppThemeMode.SYSTEM,
+    AppThemeMode.DARK -> darkColorScheme(
+        primary = accent,
+        secondary = accent.copy(alpha = 0.85f),
+        background = Color(0xFF14161A),
+        surface = Color(0xFF14161A),
+        surfaceContainerLowest = Color(0xFF0F1115),
+        surfaceContainerLow = Color(0xFF191C22),
+        surfaceContainer = Color(0xFF1F232B),
+        surfaceContainerHigh = Color(0xFF262B35),
+        surfaceContainerHighest = Color(0xFF2E3440)
+    )
+    AppThemeMode.LIGHT -> lightColorScheme(
+        primary = accent,
+        secondary = accent.copy(alpha = 0.85f),
+        background = Color(0xFFF6F7F9),
+        surface = Color(0xFFF6F7F9),
+        surfaceContainerLowest = Color(0xFFFFFFFF),
+        surfaceContainerLow = Color(0xFFF0F2F5),
+        surfaceContainer = Color(0xFFE9ECF0),
+        surfaceContainerHigh = Color(0xFFE1E5EB),
+        surfaceContainerHighest = Color(0xFFD8DDE6)
+    )
     AppThemeMode.AMOLED -> darkColorScheme(
+        primary = accent,
+        secondary = accent.copy(alpha = 0.85f),
         background = Color(0xFF000000),
         surface = Color(0xFF000000),
         surfaceContainer = Color(0xFF0A0A0A),
@@ -141,6 +186,7 @@ fun resolveColorScheme(mode: AppThemeMode, settings: AppSettings = AppSettings()
                 surfaceContainerHigh = card
             )
         }
+    }
     }
 }
 

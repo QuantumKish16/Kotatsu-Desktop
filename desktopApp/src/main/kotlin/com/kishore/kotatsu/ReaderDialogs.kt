@@ -178,8 +178,8 @@ internal fun ChapterDetailsDialog(
                         ChapterDetailRow("Reading Progress", "Page $currentPage of $totalPages")
                         ChapterDetailRow("Source", source.title)
                         ChapterDetailRow("Scanlator / Group", chapter.scanlator?.takeIf { it.isNotBlank() } ?: "Unknown")
-                        if (!chapter.branch.isNullOrBlank()) {
-                            ChapterDetailRow("Branch / Language", chapter.branch!!)
+                        chapter.branch?.takeIf { it.isNotBlank() }?.let { branchName ->
+                            ChapterDetailRow("Branch / Language", branchName)
                         }
                         ChapterDetailRow("Upload Date", formattedDate)
                         ChapterDetailRow(

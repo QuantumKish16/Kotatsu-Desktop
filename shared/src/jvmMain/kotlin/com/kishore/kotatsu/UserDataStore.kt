@@ -249,6 +249,103 @@ data class AppSettings(
     val smoothScrollStiffness: Float = 240f,   // Smoothness: 120f (Very Soft Glide) .. 550f (Snappy)
     val autoBindTrackers: Boolean = true,
     val autoBindAttemptedIds: Set<Long> = emptySet(),
+    // Windows Desktop Complete Edition Extensions
+    val lastActiveTab: String = "HOME",
+    val sidebarCollapsed: Boolean = true,
+    val windowWidth: Int = 1280,
+    val windowHeight: Int = 820,
+    val windowX: Int = -1,
+    val windowY: Int = -1,
+    val windowMaximized: Boolean = false,
+    val useSystemTheme: Boolean = false,
+    val accentColorHex: Long = 0xFF0078D4,
+    val gridCoverSizeDp: Int = 155,
+    val libraryListMode: Boolean = false,
+    val homeViewMode: String = "GRID", // GRID or LIST
+    val customDownloadDir: String = "",
+    val maxConcurrentDownloads: Int = 2,
+    val autoCleanupReadDownloads: Boolean = false,
+    val performanceMode: String = "BALANCED", // BATTERY, BALANCED, PERFORMANCE
+    val imageCacheSizeMb: Int = 512,
+    val networkTimeoutSeconds: Int = 25,
+    val networkRetryCount: Int = 2,
+    val readerRotationDegrees: Int = 0,
+    val shortcutNextPage: String = "RIGHT",
+    val shortcutPrevPage: String = "LEFT",
+    val shortcutFullscreen: String = "F11",
+    val shortcutAltFullscreen: String = "F",
+    val shortcutSpaceNext: Boolean = true,
+    val homeSectionsOrder: List<String> = listOf(
+        "CONTINUE_READING",
+        "RECENTLY_UPDATED",
+        "RECENTLY_READ",
+        "BOOKMARKED_MANGA",
+        "ACTIVE_DOWNLOADS",
+        "POPULAR_MANGA",
+        "RECENTLY_ADDED",
+        "LATEST_CHAPTERS",
+        "RECENT_SOURCES",
+        "READING_STATS"
+    ),
+    val hiddenHomeSections: Set<String> = emptySet(),
+    // AI ONNX Colorization Settings
+    val colorizationModelId: String = "manga_colorizer_v2_int8",
+    val colorizationStyle: String = "NATURAL_ANIME",
+    val colorizationContentPreset: String = "AUTO",
+    val colorizationLongSide: Int = 576,
+    val colorizationReferencePath: String = "",
+    val colorizationCustomSaturation: Float = 1.0f,
+    val colorizationCustomContrast: Float = 1.0f,
+    val colorizationCustomBrightness: Float = 0.0f,
+    val colorizationCustomTemperature: Float = 0.0f,
+    val colorizationSkinColorHex: Long = 0xFFF5C9A6,
+    val colorizationHairColorHex: Long = 0xFF5B4A6A,
+    val colorizationBgColorHex: Long = 0xFF7FA6C9,
+    val colorizationCpuThreads: Int = 4,
+    val colorizationPreferGpu: Boolean = true,
+    val colorizationPreserveLineArt: Boolean = true,
+    val colorizationAutoDownloaded: Boolean = false,
+    val panelOnboardingSeen: Boolean = false,
+    val startScreen: String = "HOME",
+)
+
+@Serializable
+data class PageBookmark(
+    val id: String,
+    val mangaId: Long,
+    val mangaTitle: String,
+    val coverUrl: String? = null,
+    val publicUrl: String = "",
+    val sourceName: String,
+    val chapterId: Long,
+    val chapterTitle: String,
+    val chapterNumber: Float = 0f,
+    val pageIndex: Int = 0,
+    val note: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Serializable
+data class DownloadHistoryEntry(
+    val id: String,
+    val mangaId: Long,
+    val mangaTitle: String,
+    val sourceName: String,
+    val chaptersCount: Int,
+    val totalBytes: Long = 0L,
+    val status: String = "COMPLETED", // COMPLETED, FAILED, CANCELLED
+    val errorMessage: String? = null,
+    val completedAt: Long = System.currentTimeMillis()
+)
+
+@Serializable
+data class PersistedDownloadTask(
+    val manga: SavedManga,
+    val chapterIds: List<Long>,
+    val formatName: String = "IMAGES",
+    val destinationDir: String = "",
+    val statusName: String = "PAUSED",
+    val createdAt: Long = System.currentTimeMillis()
 )
 
 
@@ -286,6 +383,9 @@ data class KotatsuBackupData(
     val trackedManga: Map<Long, List<TrackedMangaBinding>> = emptyMap(),
     val categories: List<FavoriteCategory> = emptyList(),
     val updateFeed: List<UpdateFeedItem> = emptyList(),
+    val bookmarks: List<PageBookmark> = emptyList(),
+    val downloadHistory: List<DownloadHistoryEntry> = emptyList(),
+    val persistedDownloads: List<PersistedDownloadTask> = emptyList(),
 )
 
 @Serializable
@@ -320,7 +420,12 @@ data class CustomPanelModel(
 enum class ModelArchitecture { YOLO, DETR }
 
 
-class UserDataStore {
+class UserDataStore(
+    private val appDir: File = File(System.getProperty("user.home"), ".kotatsu-desktop").apply { mkdirs() }
+) {
+    init {
+        appDir.mkdirs()
+    }
     private val json = Json {
         prettyPrint = true
         ignoreUnknownKeys = true
@@ -328,7 +433,6 @@ class UserDataStore {
     }
 
     // Active save file stored in C:\Users\<YourName>\.kotatsu-desktop\userdata.json
-    private val appDir = File(System.getProperty("user.home"), ".kotatsu-desktop").apply { mkdirs() }
     private val dataFile = File(appDir, "userdata.json")
 
     private var currentData: KotatsuBackupData = loadFromDisk()
@@ -340,24 +444,70 @@ class UserDataStore {
         saveToDisk()
     }
 
+    @Synchronized
     fun clearHistory() {
-        currentData = currentData.copy(history = emptyList())
+        val now = System.currentTimeMillis()
+        val deletedMap = currentData.settings.deletedHistoryIds.toMutableMap()
+        currentData.history.forEach { deletedMap[it.manga.id] = now }
+        currentData = currentData.copy(
+            history = emptyList(),
+            settings = currentData.settings.copy(deletedHistoryIds = deletedMap)
+        )
         saveToDisk()
     }
 
     fun getStoragePath(): String = dataFile.absolutePath
 
     private fun loadFromDisk(): KotatsuBackupData {
-        if (!dataFile.exists()) return KotatsuBackupData()
+        if (!dataFile.exists()) {
+            val backupFile = File(appDir, "userdata.json.bak")
+            if (backupFile.exists()) {
+                return runCatching { json.decodeFromString<KotatsuBackupData>(backupFile.readText()) }
+                    .getOrDefault(KotatsuBackupData())
+            }
+            return KotatsuBackupData()
+        }
         return runCatching {
             json.decodeFromString<KotatsuBackupData>(dataFile.readText())
-        }.getOrDefault(KotatsuBackupData())
+        }.getOrElse {
+            val backupFile = File(appDir, "userdata.json.bak")
+            if (backupFile.exists()) {
+                runCatching { json.decodeFromString<KotatsuBackupData>(backupFile.readText()) }
+                    .getOrDefault(KotatsuBackupData())
+            } else {
+                KotatsuBackupData()
+            }
+        }
     }
 
+    @Synchronized
     private fun saveToDisk() {
         runCatching {
-            dataFile.writeText(json.encodeToString(currentData))
-        }.onFailure { it.printStackTrace() }
+            val serialized = json.encodeToString(currentData)
+            val tmpFile = File(appDir, "userdata.json.tmp")
+            val bakFile = File(appDir, "userdata.json.bak")
+            tmpFile.writeText(serialized)
+            if (dataFile.exists()) {
+                runCatching { dataFile.copyTo(bakFile, overwrite = true) }
+            }
+            runCatching {
+                java.nio.file.Files.move(
+                    tmpFile.toPath(),
+                    dataFile.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE
+                )
+            }.getOrElse {
+                java.nio.file.Files.move(
+                    tmpFile.toPath(),
+                    dataFile.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                )
+            }
+        }.onFailure {
+            runCatching { dataFile.writeText(json.encodeToString(currentData)) }
+                .onFailure { err -> err.printStackTrace() }
+        }
     }
 
     fun getFavorites(): List<SavedManga> = currentData.favorites.sortedByDescending { it.addedAt }
@@ -395,6 +545,7 @@ class UserDataStore {
 
 
     @OptIn(DirectParsersAccess::class)
+    @Synchronized
     fun recordReadingProgress(
         manga: Manga,
         source: MangaParserSource,
@@ -413,7 +564,12 @@ class UserDataStore {
             updatedAt = System.currentTimeMillis()
         )
         val otherEntries = currentData.history.filterNot { it.manga.id == manga.id }
-        currentData = currentData.copy(history = listOf(newEntry) + otherEntries)
+        currentData = currentData.copy(
+            history = listOf(newEntry) + otherEntries,
+            settings = currentData.settings.copy(
+                deletedHistoryIds = currentData.settings.deletedHistoryIds - manga.id
+            )
+        )
         saveToDisk()
     }
 
@@ -554,12 +710,42 @@ class UserDataStore {
         saveToDisk()
     }
 
+    @Synchronized
     fun removeFromHistory(mangaId: Long) {
         currentData = currentData.copy(
             history = currentData.history.filterNot { it.manga.id == mangaId },
             settings = currentData.settings.copy(
                 deletedHistoryIds = currentData.settings.deletedHistoryIds + (mangaId to System.currentTimeMillis())
             )
+        )
+        saveToDisk()
+    }
+
+    @Synchronized
+    fun removeHistoryEntries(mangaIds: Set<Long>) {
+        if (mangaIds.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val deletedMap = currentData.settings.deletedHistoryIds.toMutableMap()
+        mangaIds.forEach { deletedMap[it] = now }
+        currentData = currentData.copy(
+            history = currentData.history.filterNot { it.manga.id in mangaIds },
+            settings = currentData.settings.copy(deletedHistoryIds = deletedMap)
+        )
+        saveToDisk()
+    }
+
+    @Synchronized
+    fun restoreHistoryEntries(entries: List<ReadingHistoryEntry>) {
+        if (entries.isEmpty()) return
+        val byId = currentData.history.associateBy { it.manga.id }.toMutableMap()
+        val deletedMap = currentData.settings.deletedHistoryIds.toMutableMap()
+        entries.forEach { entry ->
+            byId[entry.manga.id] = entry
+            deletedMap.remove(entry.manga.id)
+        }
+        currentData = currentData.copy(
+            history = byId.values.sortedByDescending { it.updatedAt },
+            settings = currentData.settings.copy(deletedHistoryIds = deletedMap)
         )
         saveToDisk()
     }
@@ -824,7 +1010,28 @@ class UserDataStore {
 
     // --- CUSTOM FAVORITES CATEGORIES ---
 
+    fun getAllTrackedBindings(): Map<Long, List<TrackedMangaBinding>> = currentData.trackedManga
+
     fun getCategories(): List<FavoriteCategory> = currentData.categories.sortedBy { it.order }
+
+    fun renameCategory(categoryId: String, newName: String) {
+        val clean = newName.trim()
+        if (clean.isBlank()) return
+        currentData = currentData.copy(
+            categories = currentData.categories.map { if (it.id == categoryId) it.copy(name = clean) else it }
+        )
+        saveToDisk()
+    }
+
+    fun reorderCategories(orderedIds: List<String>) {
+        val orderMap = orderedIds.withIndex().associate { it.value to it.index }
+        currentData = currentData.copy(
+            categories = currentData.categories.map { cat ->
+                cat.copy(order = orderMap[cat.id] ?: cat.order)
+            }.sortedBy { it.order }
+        )
+        saveToDisk()
+    }
 
     fun createCategory(name: String): FavoriteCategory? {
         val clean = name.trim()
@@ -1301,6 +1508,107 @@ class UserDataStore {
             )
             put("nsfw", obj["nsfw"] ?: kotlinx.serialization.json.JsonPrimitive(false))
         }
+
+    // --- Page Bookmarks ---
+
+    @Synchronized
+    fun getBookmarks(): List<PageBookmark> =
+        currentData.bookmarks.sortedByDescending { it.createdAt }
+
+    @Synchronized
+    fun isPageBookmarked(mangaId: Long, chapterId: Long, pageIndex: Int): Boolean =
+        currentData.bookmarks.any {
+            it.mangaId == mangaId && it.chapterId == chapterId && it.pageIndex == pageIndex
+        }
+
+    @OptIn(DirectParsersAccess::class)
+    @Synchronized
+    fun toggleBookmark(
+        manga: Manga,
+        source: MangaParserSource,
+        chapter: MangaChapter,
+        pageIndex: Int,
+        note: String = ""
+    ): Boolean {
+        val existing = currentData.bookmarks.find {
+            it.mangaId == manga.id && it.chapterId == chapter.id && it.pageIndex == pageIndex
+        }
+        return if (existing != null) {
+            currentData = currentData.copy(
+                bookmarks = currentData.bookmarks.filterNot { it.id == existing.id }
+            )
+            saveToDisk()
+            false
+        } else {
+            val id = "${manga.id}_${chapter.id}_$pageIndex"
+            val chLabel = chapter.title?.takeIf { it.isNotBlank() }
+                ?: if (chapter.number > 0f) "Chapter ${chapter.number}" else "Chapter"
+            val entry = PageBookmark(
+                id = id,
+                mangaId = manga.id,
+                mangaTitle = manga.title,
+                coverUrl = manga.coverUrl,
+                publicUrl = manga.publicUrl,
+                sourceName = source.name,
+                chapterId = chapter.id,
+                chapterTitle = chLabel,
+                chapterNumber = chapter.number,
+                pageIndex = pageIndex,
+                note = note
+            )
+            currentData = currentData.copy(
+                bookmarks = listOf(entry) + currentData.bookmarks.filterNot { it.id == id }
+            )
+            saveToDisk()
+            true
+        }
+    }
+
+    @Synchronized
+    fun removeBookmark(bookmarkId: String) {
+        currentData = currentData.copy(
+            bookmarks = currentData.bookmarks.filterNot { it.id == bookmarkId }
+        )
+        saveToDisk()
+    }
+
+    // --- Download History & Persisted Queue ---
+
+    @Synchronized
+    fun getDownloadHistory(): List<DownloadHistoryEntry> =
+        currentData.downloadHistory.sortedByDescending { it.completedAt }
+
+    @Synchronized
+    fun recordDownloadHistory(entry: DownloadHistoryEntry) {
+        currentData = currentData.copy(
+            downloadHistory = (listOf(entry) + currentData.downloadHistory).take(200)
+        )
+        saveToDisk()
+    }
+
+    @Synchronized
+    fun clearDownloadHistory() {
+        currentData = currentData.copy(downloadHistory = emptyList())
+        saveToDisk()
+    }
+
+    @Synchronized
+    fun getPersistedDownloads(): List<PersistedDownloadTask> =
+        currentData.persistedDownloads
+
+    @Synchronized
+    fun savePersistedDownloads(tasks: List<PersistedDownloadTask>) {
+        currentData = currentData.copy(persistedDownloads = tasks)
+        saveToDisk()
+    }
+
+    @Synchronized
+    fun resetSettingsToDefaults(): AppSettings {
+        val defaults = AppSettings()
+        currentData = currentData.copy(settings = defaults)
+        saveToDisk()
+        return defaults
+    }
 }
 
 

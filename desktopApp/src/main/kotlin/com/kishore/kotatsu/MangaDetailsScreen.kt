@@ -125,7 +125,8 @@ fun MangaDetailsScreen(
     onReplaceManga: (Manga, MangaParserSource) -> Unit = { _, _ -> },
     onChapterClick: (Manga, List<MangaChapter>, Int, Int) -> Unit,
     onBack: () -> Unit,
-    onSettingsChanged: (AppSettings) -> Unit = {}
+    onSettingsChanged: (AppSettings) -> Unit = {},
+    backGuard: DesktopNavigationBackGuard = DesktopNavigationBackGuard()
 ) {
 
     val initialCache = remember(initialManga.id) { userStore.getCachedDetails(initialManga.id) }
@@ -167,6 +168,26 @@ fun MangaDetailsScreen(
     var showBatchSaveDialog by remember { mutableStateOf(false) }
     var detailsMenuExpanded by remember { mutableStateOf(false) }
     var showAlternativesDialog by remember { mutableStateOf(false) }
+    var showCoverPreview by remember { mutableStateOf(false) }
+    val detailsFocusRequester = remember { FocusRequester() }
+    val isTextInputFocused = LocalIsTextInputFocused.current
+
+    fun handleDetailsBack(isEscape: Boolean): Boolean = when {
+        showCoverPreview -> { showCoverPreview = false; true }
+        detailsMenuExpanded -> { detailsMenuExpanded = false; true }
+        showBatchSaveDialog -> { showBatchSaveDialog = false; true }
+        showTrackDialog -> { showTrackDialog = false; true }
+        showAlternativesDialog -> { showAlternativesDialog = false; true }
+        !isEscape -> {
+            onBack()
+            true
+        }
+        else -> false
+    }
+
+    LaunchedEffect(initialManga.id) {
+        runCatching { detailsFocusRequester.requestFocus() }
+    }
 
 
 
@@ -257,7 +278,7 @@ fun MangaDetailsScreen(
             throw e
         } catch (e: Exception) {
             if (cachedChapters.isEmpty()) {
-                errorMessage = "Failed to load details: ${e.message}"
+                errorMessage = "Failed to load details: ${e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName}"
             }
         } finally {
             isRefreshing = false
@@ -316,11 +337,25 @@ fun MangaDetailsScreen(
         else chapters.filter { it.branch?.trim() == selectedBranch }.ifEmpty { chapters }
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .focusRequester(detailsFocusRequester)
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                backGuard.handleKeyEvent(
+                    event = event,
+                    isTextInputFocused = isTextInputFocused,
+                    onEscape = { handleDetailsBack(isEscape = true) },
+                    onBack = { handleDetailsBack(isEscape = false) }
+                )
+            }
+            .padding(16.dp)
+    ) {
         Row(
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            OutlinedButton(onClick = onBack) {
+            OutlinedButton(onClick = { backGuard.dispatchClick { handleDetailsBack(isEscape = false) } }) {
                 Text("← Back")
             }
             Text(
@@ -397,12 +432,23 @@ fun MangaDetailsScreen(
         Row(
             modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            val fullCoverUrl = detailedManga.largeCoverUrl ?: detailedManga.coverUrl
             MangaCoverImage(
-                coverUrl = detailedManga.largeCoverUrl ?: detailedManga.coverUrl,
+                coverUrl = fullCoverUrl,
                 refererUrl = detailedManga.publicUrl,
                 contentDescription = detailedManga.title,
-                modifier = Modifier.width(140.dp).height(200.dp)
+                modifier = Modifier
+                    .width(140.dp)
+                    .height(200.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = !fullCoverUrl.isNullOrBlank()) { showCoverPreview = true }
             )
+            if (showCoverPreview && !fullCoverUrl.isNullOrBlank()) {
+                ImagePreviewDialog(
+                    images = listOf(PreviewImageItem(detailedManga.title, fullCoverUrl, detailedManga.publicUrl)),
+                    onDismiss = { showCoverPreview = false }
+                )
+            }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 detailedManga.altTitles.firstOrNull()?.let { alt ->
                     Text(

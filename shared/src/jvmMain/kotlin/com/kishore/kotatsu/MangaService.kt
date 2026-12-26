@@ -1,5 +1,6 @@
 package com.kishore.kotatsu
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -33,13 +34,26 @@ import kotlin.time.Duration.Companion.milliseconds
 
 data class SourceSearchResult @OptIn(DirectParsersAccess::class) constructor(
     val source: MangaParserSource,
-    val results: List<Manga>
+    val results: List<Manga>,
+    val errorMessage: String? = null
 )
+
+data class SourceHealthRecord(
+    val sourceName: String,
+    val lastSuccessAt: Long = 0L,
+    val lastErrorAt: Long = 0L,
+    val lastLatencyMs: Long = -1L,
+    val consecutiveFailures: Int = 0,
+    val lastErrorMessage: String? = null
+) {
+    val isHealthy: Boolean
+        get() = consecutiveFailures == 0 && lastSuccessAt > 0L
+}
 
 class MangaService {
     private val context = DesktopMangaContext()
     @OptIn(DirectParsersAccess::class)
-    private val parserCache = mutableMapOf<MangaParserSource, MangaParser>()
+    private val parserCache = ConcurrentHashMap<MangaParserSource, MangaParser>()
     @Volatile
     private var activeProxy: Proxy = Proxy.NO_PROXY
     @Volatile
@@ -242,22 +256,32 @@ class MangaService {
         query: String,
         selectedTags: Set<MangaTag> = emptySet(),
         sortOrder: SortOrder = SortOrder.POPULARITY,
-        hideNsfw: Boolean = true
+        hideNsfw: Boolean = true,
+        offset: Int = 0
     ): List<Manga> = withContext(Dispatchers.IO) {
-        val parser = getParser(source)
-        val filter = MangaListFilter(
-            query = query.takeIf { it.isNotBlank() },
-            tags = selectedTags,
-            contentRating = if (hideNsfw) setOf(ContentRating.SAFE) else emptySet()
-        )
-        val results = parser.getList(offset = 0, order = sortOrder, filter = filter)
-
-        return@withContext if (hideNsfw) {
-            results.filterNot { isNsfwManga(it) }
-        } else {
-            results
+        val start = System.currentTimeMillis()
+        try {
+            val parser = getParser(source)
+            val filter = MangaListFilter(
+                query = query.takeIf { it.isNotBlank() },
+                tags = selectedTags,
+                contentRating = emptySet()
+            )
+            val results = parser.getList(offset = offset, order = sortOrder, filter = filter)
+            recordSourceSuccess(source.name, System.currentTimeMillis() - start)
+            if (hideNsfw) {
+                results.filterNot { isNsfwManga(it) }
+            } else {
+                results
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            recordSourceFailure(source.name, e)
+            throw e
         }
     }
+
     @OptIn(DirectParsersAccess::class)
     fun searchAcrossSources(
         sourcesToSearch: List<MangaParserSource>,
@@ -265,26 +289,38 @@ class MangaService {
         sortOrder: SortOrder = SortOrder.POPULARITY,
         hideNsfw: Boolean = true
     ): Flow<SourceSearchResult> = channelFlow {
-        val semaphore = Semaphore(permits = 10)
+        val semaphore = Semaphore(permits = 8)
 
         for (source in sourcesToSearch) {
             launch(Dispatchers.IO) {
                 semaphore.withPermit {
                     try {
-                        val matches = withTimeoutOrNull(6_000L.milliseconds) {
+                        val matches = withTimeoutOrNull(10_000L.milliseconds) {
                             searchManga(
                                 source = source,
                                 query = query,
                                 sortOrder = sortOrder,
-                                hideNsfw = hideNsfw
+                                hideNsfw = hideNsfw,
+                                offset = 0
                             )
-                        }.orEmpty()
-
-                        if (matches.isNotEmpty()) {
+                        }
+                        if (matches == null) {
+                            val timeoutErr = java.util.concurrent.TimeoutException("Timed out after 10s")
+                            recordSourceFailure(source.name, timeoutErr)
+                            send(SourceSearchResult(source = source, results = emptyList(), errorMessage = "Timed out after 10s"))
+                        } else if (matches.isNotEmpty()) {
                             send(SourceSearchResult(source = source, results = matches))
                         }
-                    } catch (_: Exception) {
-                        ensureActive()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        send(
+                            SourceSearchResult(
+                                source = source,
+                                results = emptyList(),
+                                errorMessage = e.message ?: e.javaClass.simpleName
+                            )
+                        )
                     }
                 }
             }
@@ -508,6 +544,56 @@ class MangaService {
             }
             else -> url
         }
+    }
+
+    private val sourceHealth = ConcurrentHashMap<String, SourceHealthRecord>()
+
+    fun getSourceHealthSnapshot(): Map<String, SourceHealthRecord> = sourceHealth.toMap()
+
+    fun recordSourceSuccess(sourceName: String, latencyMs: Long) {
+        val now = System.currentTimeMillis()
+        sourceHealth[sourceName] = SourceHealthRecord(
+            sourceName = sourceName,
+            lastSuccessAt = now,
+            lastErrorAt = sourceHealth[sourceName]?.lastErrorAt ?: 0L,
+            lastLatencyMs = latencyMs,
+            consecutiveFailures = 0,
+            lastErrorMessage = null
+        )
+    }
+
+    fun recordSourceFailure(sourceName: String, error: Throwable) {
+        val now = System.currentTimeMillis()
+        val prev = sourceHealth[sourceName]
+        sourceHealth[sourceName] = SourceHealthRecord(
+            sourceName = sourceName,
+            lastSuccessAt = prev?.lastSuccessAt ?: 0L,
+            lastErrorAt = now,
+            lastLatencyMs = prev?.lastLatencyMs ?: -1L,
+            consecutiveFailures = (prev?.consecutiveFailures ?: 0) + 1,
+            lastErrorMessage = error.message ?: error.javaClass.simpleName
+        )
+    }
+
+    @OptIn(DirectParsersAccess::class)
+    suspend fun probeSourceHealth(source: MangaParserSource): SourceHealthRecord = withContext(Dispatchers.IO) {
+        val start = System.currentTimeMillis()
+        runCatching {
+            val parser = getParser(source)
+            withTimeoutOrNull(12_000L) {
+                parser.getList(0, SortOrder.POPULARITY, MangaListFilter.EMPTY)
+            } ?: error("Timed out after 12s")
+        }.fold(
+            onSuccess = {
+                val elapsed = System.currentTimeMillis() - start
+                recordSourceSuccess(source.name, elapsed)
+                sourceHealth[source.name]!!
+            },
+            onFailure = { err ->
+                recordSourceFailure(source.name, err)
+                sourceHealth[source.name]!!
+            }
+        )
     }
 
     suspend fun testDohResolution(provider: String, testHost: String = "api.mangadex.org"): Result<String> =

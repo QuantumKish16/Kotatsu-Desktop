@@ -67,6 +67,7 @@ import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -170,6 +171,39 @@ internal fun buildReaderColorFilter(
 }
 
 
+private fun Modifier.rotatePageLayout(rotationDegrees: Int): Modifier {
+    val norm = ((rotationDegrees % 360) + 360) % 360
+    if (norm == 0) return this
+    if (norm == 180) return this.graphicsLayer { rotationZ = 180f }
+    return this.layout { measurable, constraints ->
+        val childMaxW = if (constraints.hasBoundedHeight) constraints.maxHeight else constraints.maxWidth
+        val childMaxH = if (constraints.hasBoundedWidth) constraints.maxWidth else constraints.maxHeight
+        val childConstraints = constraints.copy(
+            minWidth = 0,
+            minHeight = 0,
+            maxWidth = if (childMaxW == androidx.compose.ui.unit.Constraints.Infinity) androidx.compose.ui.unit.Constraints.Infinity else childMaxW,
+            maxHeight = if (childMaxH == androidx.compose.ui.unit.Constraints.Infinity) androidx.compose.ui.unit.Constraints.Infinity else childMaxH
+        )
+        val placeable = measurable.measure(childConstraints)
+        val rawRotW = placeable.height
+        val rawRotH = placeable.width
+        val fitScale = if (constraints.hasBoundedWidth && rawRotW > constraints.maxWidth && rawRotW > 0) {
+            constraints.maxWidth.toFloat() / rawRotW.toFloat()
+        } else 1f
+        val finalW = (rawRotW * fitScale).toInt().coerceAtLeast(1)
+        val finalH = (rawRotH * fitScale).toInt().coerceAtLeast(1)
+        layout(finalW, finalH) {
+            val x = (finalW - placeable.width) / 2
+            val y = (finalH - placeable.height) / 2
+            placeable.placeWithLayer(x, y) {
+                rotationZ = norm.toFloat()
+                scaleX = fitScale
+                scaleY = fitScale
+            }
+        }
+    }
+}
+
 @OptIn(DirectParsersAccess::class)
 @Composable
 fun MangaPageImage(
@@ -181,6 +215,9 @@ fun MangaPageImage(
     appSettings: AppSettings,
     alignment: Alignment = Alignment.Center,
     colorFilter: ColorFilter? = null,
+    overrideImageFile: File? = null,
+    rotationDegrees: Int = 0,
+    onResolvedImageReady: ((Any) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var resolvedUrl by remember(page) { mutableStateOf<String?>(null) }
@@ -231,6 +268,10 @@ fun MangaPageImage(
             val effectiveUrl = remember(finalUrl, appSettings.imageProxyMode, appSettings.customImageProxyUrl, appSettings.dataSaverEnabled) {
                 if (isLocalFile) finalUrl else service.applyImageProxy(finalUrl, appSettings)
             }
+            LaunchedEffect(effectiveUrl) {
+                val resolvedData: Any = if (isLocalFile) File(java.net.URI(effectiveUrl)) else effectiveUrl
+                onResolvedImageReady?.invoke(resolvedData)
+            }
             val use32BitColor = appSettings.trueColor32Bit && !appSettings.dataSaverEnabled
             val targetSize = if (appSettings.dataSaverEnabled) {
                 Size(coil3.size.Dimension.Pixels(1080), coil3.size.Dimension.Undefined)
@@ -238,8 +279,10 @@ fun MangaPageImage(
                 Size.ORIGINAL
             }
 
-            val request = remember(effectiveUrl, baseReferer, retryAttempt, appSettings.dataSaverEnabled) {
-                val builder = if (isLocalFile) {
+            val request = remember(effectiveUrl, baseReferer, retryAttempt, appSettings.dataSaverEnabled, overrideImageFile?.absolutePath) {
+                val builder = if (overrideImageFile != null && overrideImageFile.exists()) {
+                    ImageRequest.Builder(platformContext).data(overrideImageFile)
+                } else if (isLocalFile) {
                     ImageRequest.Builder(platformContext).data(File(java.net.URI(effectiveUrl)))
                 } else {
                     ImageRequest.Builder(platformContext)
@@ -264,7 +307,7 @@ fun MangaPageImage(
             val tiles = slicedTiles
             if (tiles != null) {
                 // Render each <=2048px vertical slice at full horizontal resolution (bypasses 4096px GPU texture cap)
-                Column(modifier = modifier) {
+                Column(modifier = modifier.rotatePageLayout(rotationDegrees)) {
                     tiles.forEach { tileBitmap ->
                         Image(
                             bitmap = tileBitmap,
@@ -277,7 +320,7 @@ fun MangaPageImage(
                     }
                 }
             } else {
-                Box(modifier = modifier, contentAlignment = Alignment.Center) {
+                Box(modifier = modifier.rotatePageLayout(rotationDegrees), contentAlignment = Alignment.Center) {
                     AsyncImage(
                         model = request,
                         contentDescription = "Manga Page",
@@ -315,7 +358,8 @@ fun MangaPageImage(
                         },
                         onError = { state ->
                             isImageLoading = false
-                            imageLoadError = state.result.throwable.message ?: "Unknown image error"
+                            val err = state.result.throwable
+                            imageLoadError = err.message?.takeIf { it.isNotBlank() } ?: err.javaClass.simpleName
                         },
                         modifier = if (contentScale == ContentScale.FillWidth) Modifier.fillMaxWidth() else Modifier.fillMaxSize(),
                     )

@@ -6,13 +6,17 @@ import org.koitharu.kotatsu.parsers.model.ContentRating
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import okio.Path.Companion.toOkioPath
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.HorizontalScrollbar
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.VerticalScrollbar
@@ -85,9 +89,13 @@ import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.ImageRequest
 import coil3.request.maxBitmapSize
 import coil3.size.Size
+import com.kishore.kotatsu.ai.colorization.ColorizationService
+import com.kishore.kotatsu.ai.colorization.ModelDownloadState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.koitharu.kotatsu.parsers.DirectParsersAccess
 import org.koitharu.kotatsu.parsers.model.Manga
 import org.koitharu.kotatsu.parsers.model.MangaChapter
@@ -251,24 +259,49 @@ fun SettingsScreen(
     externalUpdateStatus: String? = null,
     onCheckUpdatesNow: () -> Unit = {},
     onSettingsChanged: (AppSettings) -> Unit,
-    onDataRestoredOrCleared: () -> Unit
+    onDataRestoredOrCleared: () -> Unit,
+    colorizationService: ColorizationService? = null,
+    activeSubScreen: SettingsSubScreen? = null,
+    onActiveSubScreenChange: ((SettingsSubScreen?) -> Unit)? = null
 )
 {
-    var activeSubScreen by remember { mutableStateOf<SettingsSubScreen?>(null) }
+    var internalSubScreen by remember { mutableStateOf(activeSubScreen) }
+    val resolvedSubScreen = if (onActiveSubScreenChange != null) activeSubScreen else internalSubScreen
+    fun updateSubScreen(target: SettingsSubScreen?) {
+        if (onActiveSubScreenChange != null) {
+            onActiveSubScreenChange(target)
+        } else {
+            internalSubScreen = target
+        }
+    }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
-    val scrollState = rememberScrollState()
+    val rootScrollState = rememberScrollState()
     val settingsScope = rememberCoroutineScope()
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .smoothScroll(scrollState, appSettings)
-            .verticalScroll(scrollState)
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        val currentScreen = activeSubScreen
+    Box(modifier = Modifier.fillMaxSize()) {
+        AnimatedContent(
+            targetState = resolvedSubScreen,
+            transitionSpec = {
+                (fadeIn(animationSpec = tween(160)) + slideInHorizontally(animationSpec = tween(180)) { fullWidth ->
+                    if (targetState != null) fullWidth / 24 else -fullWidth / 24
+                }) togetherWith fadeOut(animationSpec = tween(120))
+            },
+            label = "settings_subscreen"
+        ) { currentScreen ->
+            val pageScrollState = if (currentScreen == null) {
+                rootScrollState
+            } else {
+                remember(currentScreen) { ScrollState(0) }
+            }
+            Box(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(pageScrollState)
+                        .padding(start = 24.dp, top = 24.dp, end = 32.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
         if (currentScreen == null) {
             Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Text(
@@ -281,7 +314,7 @@ fun SettingsScreen(
                 Card(
                     onClick = {
                         statusMessage = null
-                        activeSubScreen = screen
+                        updateSubScreen(screen)
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -327,7 +360,7 @@ fun SettingsScreen(
             ) {
                 OutlinedButton(onClick = {
                     statusMessage = null
-                    activeSubScreen = null
+                    updateSubScreen(null)
                 }) {
                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
@@ -338,6 +371,39 @@ fun SettingsScreen(
 
             when (currentScreen) {
                 SettingsSubScreen.APPEARANCE -> {
+
+                    var showStartScreenDialog by remember { mutableStateOf(false) }
+
+                    val startScreenOptions = listOf(
+                        "HOME" to "Home",
+                        "FAVORITES" to "Favorites / Library",
+                        "HISTORY" to "History",
+                        "UPDATES" to "Updates",
+                        "BROWSE" to "Browse"
+                    )
+                    val currentStartScreenLabel = startScreenOptions
+                        .firstOrNull { it.first == appSettings.startScreen }?.second ?: "Home"
+
+                    PreferenceClickRow(
+                        title = "Start Screen",
+                        subtitle = "Choose which screen opens when the app launches ($currentStartScreenLabel)",
+                        icon = Icons.Rounded.Home,
+                        onClick = { showStartScreenDialog = true }
+                    )
+
+                    if (showStartScreenDialog) {
+                        SingleChoicePreferenceDialog(
+                            title = "Start Screen",
+                            options = startScreenOptions,
+                            selectedValue = appSettings.startScreen,
+                            onSelect = { chosenKey ->
+                                onSettingsChanged(appSettings.copy(startScreen = chosenKey))
+                                showStartScreenDialog = false
+                            },
+                            onDismiss = { showStartScreenDialog = false }
+                        )
+                    }
+
                     var showThemeDialog by remember { mutableStateOf(false) }
                     var showCustomThemeDialog by remember { mutableStateOf(false) }
                     var showLanguageDialog by remember { mutableStateOf(false) }
@@ -943,12 +1009,15 @@ fun SettingsScreen(
                                 onClick = { showPanelDirDialog = true }
                             )
                             var panelCacheTick by remember { mutableStateOf(0) }
-                            val panelCacheStats = remember(panelCacheTick) {
-                                val cacheDir = File(File(System.getProperty("user.home"), ".kotatsu-desktop"), "panel_cache")
-                                val files = cacheDir.listFiles()?.filter { it.isFile }.orEmpty()
-                                val bytes = files.sumOf { it.length() }
-                                val mb = String.format("%.2f MB", bytes / (1024.0 * 1024.0))
-                                "${files.size} cached pages ($mb)"
+                            var panelCacheStats by remember { mutableStateOf("Calculating...") }
+                            LaunchedEffect(panelCacheTick) {
+                                panelCacheStats = withContext(Dispatchers.IO) {
+                                    val cacheDir = File(File(System.getProperty("user.home"), ".kotatsu-desktop"), "panel_cache")
+                                    val files = cacheDir.listFiles()?.filter { it.isFile }.orEmpty()
+                                    val bytes = files.sumOf { it.length() }
+                                    val mb = String.format("%.2f MB", bytes / (1024.0 * 1024.0))
+                                    "${files.size} cached pages ($mb)"
+                                }
                             }
 
                             PreferenceClickRow(
@@ -2086,7 +2155,6 @@ fun SettingsScreen(
                                 LazyColumn(
                                     state = sourcesListState,
                                     modifier = Modifier.fillMaxWidth()
-                                        .smoothScroll(sourcesListState, appSettings)
                                         .padding(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
@@ -2296,6 +2364,8 @@ fun SettingsScreen(
                 SettingsSubScreen.PERFORMANCE -> {
                     var showPreloadDialog by remember { mutableStateOf(false) }
                     var showSearchScopeDialog by remember { mutableStateOf(false) }
+                    var showPerfModeDialog by remember { mutableStateOf(false) }
+                    var showCacheSizeDialog by remember { mutableStateOf(false) }
 
                     val preloadLabel = when (appSettings.preloadPagesCount) {
                         0 -> "Off"
@@ -2308,6 +2378,29 @@ fun SettingsScreen(
 
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Performance Profile",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                            PreferenceClickRow(
+                                icon = Icons.Rounded.Tune,
+                                title = "Performance mode",
+                                subtitle = when (appSettings.performanceMode) {
+                                    "BATTERY" -> "Battery-friendly (16-bit images, reduced preloading, 1 download)"
+                                    "PERFORMANCE" -> "Performance (32-bit images, 10-page preload, 4 downloads)"
+                                    else -> "Balanced (Recommended)"
+                                },
+                                onClick = { showPerfModeDialog = true }
+                            )
+                            PreferenceClickRow(
+                                icon = Icons.Rounded.Storage,
+                                title = "Image disk cache limit",
+                                subtitle = "${appSettings.imageCacheSizeMb} MB",
+                                onClick = { showCacheSizeDialog = true }
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
                             Text(
                                 text = "Memory & Bandwidth",
                                 style = MaterialTheme.typography.labelLarge,
@@ -2359,6 +2452,139 @@ fun SettingsScreen(
                         }
                     }
 
+                    colorizationService?.let { cs ->
+                        Spacer(Modifier.height(12.dp))
+                        val modelStates by cs.modelManager.states.collectAsState()
+                        var showThreadDialog by remember { mutableStateOf(false) }
+                        var colorCacheTick by remember { mutableStateOf(0) }
+                        val colorCacheMb = remember(colorCacheTick) { cs.cacheSizeBytes() / (1024.0 * 1024.0) }
+
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "AI Manga Colorization (Local ONNX)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "Runs locally on Windows via ONNX Runtime without cloud APIs. Original pages are never modified.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                cs.modelManager.availableModels.forEach { spec ->
+                                    val st = modelStates[spec.id] ?: ModelDownloadState.NotDownloaded
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                                    ) {
+                                        Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(spec.name, fontWeight = FontWeight.SemiBold)
+                                                    Text(
+                                                        "${spec.tier.label} • ${"%.1f".format(spec.expectedSizeBytes / (1024.0 * 1024.0))} MB • ${spec.architecture} • ${spec.license}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                when (st) {
+                                                    is ModelDownloadState.NotDownloaded -> {
+                                                        Button(onClick = { cs.modelManager.startOrResumeDownload(spec.id) }) {
+                                                            Text("Download")
+                                                        }
+                                                    }
+                                                    is ModelDownloadState.Downloading -> {
+                                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                            OutlinedButton(onClick = { cs.modelManager.pauseDownload(spec.id) }) { Text("Pause") }
+                                                        }
+                                                    }
+                                                    is ModelDownloadState.Paused -> {
+                                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                            Button(onClick = { cs.modelManager.startOrResumeDownload(spec.id) }) { Text("Resume") }
+                                                            OutlinedButton(onClick = { cs.modelManager.deleteModel(spec.id) }) { Text("Delete") }
+                                                        }
+                                                    }
+                                                    is ModelDownloadState.Verifying -> {
+                                                        Text("Verifying SHA-256...", style = MaterialTheme.typography.labelMedium)
+                                                    }
+                                                    is ModelDownloadState.Ready -> {
+                                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                                            Text("Ready", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+                                                            OutlinedButton(onClick = { cs.modelManager.deleteModel(spec.id) }) { Text("Delete") }
+                                                        }
+                                                    }
+                                                    is ModelDownloadState.Error -> {
+                                                        Button(onClick = { cs.modelManager.startOrResumeDownload(spec.id) }) { Text("Retry") }
+                                                    }
+                                                }
+                                            }
+                                            if (st is ModelDownloadState.Downloading) {
+                                                val frac = if (st.totalBytes > 0L) (st.downloadedBytes.toFloat() / st.totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+                                                LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth().height(5.dp))
+                                                Text("${(frac * 100).toInt()}% (${st.downloadedBytes / (1024 * 1024)} / ${st.totalBytes / (1024 * 1024)} MB)", style = MaterialTheme.typography.labelSmall)
+                                            } else if (st is ModelDownloadState.Error) {
+                                                Text(st.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                    }
+                                }
+
+                                PreferenceClickRow(
+                                    icon = Icons.Rounded.Memory,
+                                    title = "CPU inference threads",
+                                    subtitle = "${appSettings.colorizationCpuThreads} thread(s)",
+                                    onClick = { showThreadDialog = true }
+                                )
+                                PreferenceSwitchRow(
+                                    icon = Icons.Rounded.DeveloperBoard,
+                                    title = "Prefer DirectML GPU acceleration",
+                                    subtitle = "Uses DirectML when supported and falls back automatically to CPU",
+                                    checked = appSettings.colorizationPreferGpu,
+                                    onCheckedChange = { onSettingsChanged(appSettings.copy(colorizationPreferGpu = it)) }
+                                )
+                                PreferenceSwitchRow(
+                                    icon = Icons.Rounded.AutoFixHigh,
+                                    title = "Preserve manga line art & speech bubbles",
+                                    subtitle = "Retains crisp black ink outlines and white text bubbles",
+                                    checked = appSettings.colorizationPreserveLineArt,
+                                    onCheckedChange = { onSettingsChanged(appSettings.copy(colorizationPreserveLineArt = it)) }
+                                )
+                                PreferenceSwitchRow(
+                                    icon = Icons.Rounded.DownloadDone,
+                                    title = "Auto-colorize downloaded chapters",
+                                    subtitle = "Automatically colorizes offline chapters when opened in the reader",
+                                    checked = appSettings.colorizationAutoDownloaded,
+                                    onCheckedChange = { onSettingsChanged(appSettings.copy(colorizationAutoDownloaded = it)) }
+                                )
+                                PreferenceClickRow(
+                                    icon = Icons.Rounded.CleaningServices,
+                                    title = "Clear colorized page cache",
+                                    subtitle = "${"%.1f".format(colorCacheMb)} MB cached",
+                                    onClick = {
+                                        cs.clearAllCache()
+                                        colorCacheTick++
+                                        statusMessage = "Colorization cache cleared."
+                                    }
+                                )
+                            }
+                        }
+
+                        if (showThreadDialog) {
+                            SingleChoicePreferenceDialog(
+                                title = "CPU inference threads",
+                                options = listOf(1, 2, 4, 6, 8).map { it to "$it thread(s)" },
+                                selectedValue = appSettings.colorizationCpuThreads,
+                                onSelect = { onSettingsChanged(appSettings.copy(colorizationCpuThreads = it)) },
+                                onDismiss = { showThreadDialog = false }
+                            )
+                        }
+                    }
+
                     if (showPreloadDialog) {
                         SingleChoicePreferenceDialog(
                             title = "Background page preloading",
@@ -2383,6 +2609,96 @@ fun SettingsScreen(
                             onSelect = { onSettingsChanged(appSettings.copy(maxSearchSources = it)) },
                             onDismiss = { showSearchScopeDialog = false }
                         )
+                    }
+                    if (showPerfModeDialog) {
+                        SingleChoicePreferenceDialog(
+                            title = "Performance mode",
+                            options = listOf(
+                                "BATTERY" to "Battery-friendly",
+                                "BALANCED" to "Balanced (Recommended)",
+                                "PERFORMANCE" to "Performance"
+                            ),
+                            selectedValue = appSettings.performanceMode,
+                            onSelect = { mode ->
+                                val updated = when (mode) {
+                                    "BATTERY" -> appSettings.copy(
+                                        performanceMode = mode,
+                                        trueColor32Bit = false,
+                                        reduceOffscreenQuality = true,
+                                        preloadPagesCount = 1,
+                                        maxConcurrentDownloads = 1
+                                    )
+                                    "PERFORMANCE" -> appSettings.copy(
+                                        performanceMode = mode,
+                                        trueColor32Bit = true,
+                                        reduceOffscreenQuality = false,
+                                        preloadPagesCount = 10,
+                                        maxConcurrentDownloads = 4
+                                    )
+                                    else -> appSettings.copy(
+                                        performanceMode = mode,
+                                        trueColor32Bit = true,
+                                        reduceOffscreenQuality = true,
+                                        preloadPagesCount = 3,
+                                        maxConcurrentDownloads = 2
+                                    )
+                                }
+                                onSettingsChanged(updated)
+                            },
+                            onDismiss = { showPerfModeDialog = false }
+                        )
+                    }
+                    if (showCacheSizeDialog) {
+                        SingleChoicePreferenceDialog(
+                            title = "Image disk cache limit",
+                            options = listOf(256, 512, 1024, 2048).map { it to "$it MB" },
+                            selectedValue = appSettings.imageCacheSizeMb,
+                            onSelect = { onSettingsChanged(appSettings.copy(imageCacheSizeMb = it)) },
+                            onDismiss = { showCacheSizeDialog = false }
+                        )
+                    }
+                }
+                SettingsSubScreen.SHORTCUTS -> {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Reader & Navigation Shortcuts", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            PreferenceSwitchRow(
+                                icon = Icons.Rounded.SpaceBar,
+                                title = "Spacebar advances page / scrolls",
+                                subtitle = "Use Space to move to the next page or scroll in Webtoon mode",
+                                checked = appSettings.shortcutSpaceNext,
+                                onCheckedChange = { onSettingsChanged(appSettings.copy(shortcutSpaceNext = it)) }
+                            )
+                            PreferenceSwitchRow(
+                                icon = Icons.Rounded.Fullscreen,
+                                title = "Press 'F' to toggle Fullscreen",
+                                subtitle = "In addition to F11 (Esc exits fullscreen)",
+                                checked = appSettings.shortcutAltFullscreen.equals("F", ignoreCase = true),
+                                onCheckedChange = {
+                                    onSettingsChanged(appSettings.copy(shortcutAltFullscreen = if (it) "F" else ""))
+                                }
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                            val shortcuts = listOf(
+                                "Left / Right Arrows" to "Previous / Next page (respects RTL)",
+                                "Page Up / Page Down" to "Previous / Next page",
+                                "Home / End" to "First / Last page of chapter",
+                                "Ctrl + Plus / Minus / 0" to "Zoom in / Zoom out / Reset zoom",
+                                "N / P" to "Next / Previous chapter",
+                                "H" to "Toggle Reader HUD",
+                                "Backspace / Alt + Left" to "Navigate back (ignored while typing in text inputs)",
+                                "F11 / Esc" to "Toggle fullscreen / close dialog or exit reader"
+                            )
+                            shortcuts.forEach { (key, desc) ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(key, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyMedium)
+                                    Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
                     }
                 }
                 SettingsSubScreen.NETWORK -> {
@@ -2706,6 +3022,7 @@ fun SettingsScreen(
                                     }
                                 }
                             )
+                            var showResetConfirm by remember { mutableStateOf(false) }
                             PreferenceClickRow(
                                 icon = Icons.Rounded.DeleteSweep,
                                 title = "Clear reading history",
@@ -2716,6 +3033,33 @@ fun SettingsScreen(
                                     statusMessage = "Reading history cleared."
                                 }
                             )
+                            PreferenceClickRow(
+                                icon = Icons.Rounded.RestartAlt,
+                                title = "Reset all settings to defaults",
+                                subtitle = "Restore default appearance, reader, download, and network settings",
+                                onClick = { showResetConfirm = true }
+                            )
+                            if (showResetConfirm) {
+                                AlertDialog(
+                                    onDismissRequest = { showResetConfirm = false },
+                                    title = { Text("Reset Settings?") },
+                                    text = { Text("All preferences will be restored to defaults. Your library, history, and downloads will not be deleted.") },
+                                    confirmButton = {
+                                        Button(
+                                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                            onClick = {
+                                                val defaults = userStore.resetSettingsToDefaults()
+                                                onSettingsChanged(defaults)
+                                                showResetConfirm = false
+                                                statusMessage = "Settings reset to defaults."
+                                            }
+                                        ) { Text("Reset") }
+                                    },
+                                    dismissButton = {
+                                        TextButton(onClick = { showResetConfirm = false }) { Text("Cancel") }
+                                    }
+                                )
+                            }
                         }
                     }
 
@@ -2732,6 +3076,7 @@ fun SettingsScreen(
 
                 SettingsSubScreen.DOWNLOADS -> {
                     var cacheRefreshTick by remember { mutableStateOf(0) }
+                    var showConcurrentDialog by remember { mutableStateOf(false) }
                     val appRootDir = remember { File(System.getProperty("user.home"), ".kotatsu-desktop") }
                     val downloadsDir = downloadManager.defaultDownloadsDir
                     val imageCacheDir = remember { File(appRootDir, "image_cache") }
@@ -2742,8 +3087,15 @@ fun SettingsScreen(
                         return String.format("%.1f MB", bytes / (1024.0 * 1024.0))
                     }
 
-                    val downloadsSize = remember(cacheRefreshTick) { folderSizeMb(downloadsDir) }
-                    val cacheSize = remember(cacheRefreshTick) { folderSizeMb(imageCacheDir) }
+                    var downloadsSize by remember { mutableStateOf("Calculating...") }
+                    var cacheSize by remember { mutableStateOf("Calculating...") }
+                    LaunchedEffect(cacheRefreshTick, downloadsDir.absolutePath) {
+                        val (dl, cache) = withContext(Dispatchers.IO) {
+                            folderSizeMb(downloadsDir) to folderSizeMb(imageCacheDir)
+                        }
+                        downloadsSize = dl
+                        cacheSize = cache
+                    }
 
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -2759,16 +3111,48 @@ fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text("Downloaded Manga Size: $downloadsSize", style = MaterialTheme.typography.bodyLarge)
-                                OutlinedButton(
-                                    onClick = { openFolderCrossPlatform(downloadsDir) }
-                                ) {
-                                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Open Folder")
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            val chooser = javax.swing.JFileChooser(downloadsDir).apply {
+                                                fileSelectionMode = javax.swing.JFileChooser.DIRECTORIES_ONLY
+                                                dialogTitle = "Select Downloads Folder"
+                                            }
+                                            if (chooser.showOpenDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION) {
+                                                val chosen = chooser.selectedFile.absolutePath
+                                                onSettingsChanged(appSettings.copy(customDownloadDir = chosen))
+                                                cacheRefreshTick++
+                                                statusMessage = "Download folder updated to $chosen"
+                                            }
+                                        }
+                                    ) {
+                                        Text("Change Folder")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { openFolderCrossPlatform(downloadsDir) }
+                                    ) {
+                                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Open Folder")
+                                    }
                                 }
-
-
                             }
+
+                            HorizontalDivider()
+
+                            PreferenceClickRow(
+                                icon = Icons.Rounded.DownloadForOffline,
+                                title = "Simultaneous downloads",
+                                subtitle = "${appSettings.maxConcurrentDownloads} concurrent download(s)",
+                                onClick = { showConcurrentDialog = true }
+                            )
+                            PreferenceSwitchRow(
+                                icon = Icons.Rounded.AutoDelete,
+                                title = "Auto-cleanup read chapters",
+                                subtitle = "Automatically remove downloaded chapters after marking them read",
+                                checked = appSettings.autoCleanupReadDownloads,
+                                onCheckedChange = { onSettingsChanged(appSettings.copy(autoCleanupReadDownloads = it)) }
+                            )
 
                             HorizontalDivider()
 
@@ -2801,6 +3185,15 @@ fun SettingsScreen(
                             }
                         }
                     }
+                    if (showConcurrentDialog) {
+                        SingleChoicePreferenceDialog(
+                            title = "Simultaneous downloads",
+                            options = (1..6).map { it to "$it concurrent download(s)" },
+                            selectedValue = appSettings.maxConcurrentDownloads,
+                            onSelect = { onSettingsChanged(appSettings.copy(maxConcurrentDownloads = it)) },
+                            onDismiss = { showConcurrentDialog = false }
+                        )
+                    }
                 }
 
 
@@ -2810,30 +3203,44 @@ fun SettingsScreen(
                     var isCheckingAppUpdate by remember { mutableStateOf(false) }
                     var appUpdateStatusMessage by remember { mutableStateOf<String?>(null) }
                     var manualUpdateRelease by remember { mutableStateOf<AppReleaseInfo?>(null) }
+                    var showLicensesDialog by remember { mutableStateOf(false) }
                     val aboutIcon = rememberIcoPainter("app_icon.ico")
+                    val isWindowsOs = remember { System.getProperty("os.name").orEmpty().contains("win", ignoreCase = true) }
+                    val displayDataDir = if (isWindowsOs) "%USERPROFILE%\\.kotatsu-desktop" else "~/.kotatsu-desktop"
 
+                    // 1. Application Identity Card
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                horizontalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
                                 if (aboutIcon != null) {
                                     Image(
                                         painter = aboutIcon,
                                         contentDescription = "Kotatsu Desktop",
-                                        modifier = Modifier.size(56.dp).clip(RoundedCornerShape(12.dp))
+                                        modifier = Modifier.size(60.dp).clip(RoundedCornerShape(14.dp))
                                     )
                                 }
-                                Column {
-                                    Text("Kotatsu Desktop", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(
-                                        "Version ${AppUpdateChecker.CURRENT_VERSION} • Kotlin Multiplatform & Compose Desktop",
+                                        "Kotatsu Desktop",
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        "Version ${AppUpdateChecker.CURRENT_VERSION} • Build ${AppUpdateChecker.CURRENT_VERSION}-win • Unofficial Desktop Fork",
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.primary
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Medium
                                     )
                                 }
                             }
+
+                            Text(
+                                "An unofficial community-developed desktop fork of Kotatsu-Redo, bringing manga discovery, library management, offline reading and AI-assisted manga colorization.",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
 
                             HorizontalDivider()
 
@@ -2849,55 +3256,10 @@ fun SettingsScreen(
                                 )
                             }
 
-                            HorizontalDivider()
-
-                            Text(
-                                "A fast, native desktop manga reader powered by kotatsu-parsers-redo with multi-source search, offline downloads, Android .bk.zip migration, and customizable reading modes.",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-
-                            Surface(
-                                tonalElevation = 2.dp,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("Environment Details", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                                    Text("OS: ${System.getProperty("os.name")} (${System.getProperty("os.arch")})", style = MaterialTheme.typography.bodySmall)
-                                    Text("Java Runtime: ${System.getProperty("java.version")}", style = MaterialTheme.typography.bodySmall)
-                                    Text("Data Directory: ${userStore.getStoragePath()}", style = MaterialTheme.typography.bodySmall)
-                                }
-                            }
-
                             FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Button(
-                                    onClick = {
-                                        openUrlCrossPlatform("https://github.com/QuantumKish16/Kotatsu-Desktop")
-                                    }
-                                ) {
-                                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("GitHub Repository")
-                                }
-
-                                FilledTonalButton(
-                                    onClick = {
-                                        openUrlCrossPlatform("https://github.com/sponsors/QuantumKish16")
-                                    }
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.Favorite,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Support / Sponsor")
-                                }
-
                                 OutlinedButton(
                                     enabled = !isCheckingAppUpdate,
                                     onClick = {
@@ -2930,6 +3292,12 @@ fun SettingsScreen(
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("Report Bug / Feedback")
                                 }
+
+                                OutlinedButton(onClick = { showLicensesDialog = true }) {
+                                    Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Third-Party Licenses")
+                                }
                             }
 
                             appUpdateStatusMessage?.let { msg ->
@@ -2941,6 +3309,159 @@ fun SettingsScreen(
                                 )
                             }
                         }
+                    }
+
+                    // 2. Original Project & Upstream Credits
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Original Project", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("Kotatsu-Redo (GPL-3.0)", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "This desktop application builds upon the original open-source Kotatsu-Redo project and its ecosystem. Credit and appreciation go to the original developers and contributors.",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Surface(
+                                tonalElevation = 2.dp,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("Verified Upstream Maintainers & Core Contributors", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "Koitharu (original Kotatsu creator), ztimms73 (Kotatsu-Redo maintainer), clquwu, Atraphone, infyProductions, oersen, gekka200, dragonx943, Anonymouss76, and community translators/contributors.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { openUrlCrossPlatform("https://github.com/Kotatsu-Redo/Kotatsu-Redo") }
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Kotatsu-Redo")
+                            }
+                        }
+                    }
+
+                    // 3. Desktop Fork & Developer Links
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Desktop Fork", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(
+                                "An independent community desktop fork with MultiPlatForm Availability.",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text("GitHub Profile & Repository", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = { openUrlCrossPlatform("https://github.com/QuantumKish16/Kotatsu-Desktop") }
+                                ) {
+                                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("GitHub Repository")
+                                }
+                                FilledTonalButton(
+                                    onClick = { openUrlCrossPlatform("https://github.com/QuantumKish16") }
+                                ) {
+                                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("GitHub Profile (github.com/QuantumKish16)")
+                                }
+                                Button(
+                                    onClick = { openUrlCrossPlatform("https://github.com/sponsors/QuantumKish16") },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Favorite,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Support")
+                                }
+
+                                OutlinedButton(
+                                    onClick = { openUrlCrossPlatform("https://www.gnu.org/licenses/gpl-3.0.html") }
+                                ) {
+                                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("GPL-3.0 License")
+                                }
+                            }
+                        }
+                    }
+
+                    // 4. Build, Platform & Dependency Acknowledgments
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Build, Platform & Open-Source Libraries", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Surface(
+                                tonalElevation = 2.dp,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("Application Version: ${AppUpdateChecker.CURRENT_VERSION}", style = MaterialTheme.typography.bodySmall)
+                                    Text("Build Version: ${AppUpdateChecker.CURRENT_VERSION}-win", style = MaterialTheme.typography.bodySmall)
+                                    Text("Platform: ${System.getProperty("os.name") ?: "Windows"} (${System.getProperty("os.version") ?: ""})", style = MaterialTheme.typography.bodySmall)
+                                    Text("Architecture: ${System.getProperty("os.arch") ?: "amd64"}", style = MaterialTheme.typography.bodySmall)
+                                    Text("Runtime: Java ${System.getProperty("java.version") ?: "21"}", style = MaterialTheme.typography.bodySmall)
+                                    Text("License: GNU General Public License v3.0 (GPL-3.0)", style = MaterialTheme.typography.bodySmall)
+                                    Text("Data Directory: $displayDataDir", style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            Text(
+                                "Open-Source Ecosystem Acknowledgments: Kotlin (2.5.0), JetBrains Compose Multiplatform & Material3 (1.13.0), kotatsu-parsers-redo, Coil 3 (3.7.0), OkHttp & DoH (5.5.1), ONNX Runtime (1.32.0, optional local runtime), Kotlinx Coroutines (1.11.0) & Serialization (1.13.0), Jsoup (1.24.1), AndroidX Lifecycle (2.11.0), and verified ONNX colorization models.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    if (showLicensesDialog) {
+                        AlertDialog(
+                            onDismissRequest = { showLicensesDialog = false },
+                            title = { Text("Licenses & Upstream Attribution") },
+                            text = {
+                                Column(
+                                    modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        "Kotatsu Desktop is licensed under GNU GPL v3.0, building upon Kotatsu-Redo (GPL-3.0) and its parser library kotatsu-parsers-redo (GPL-3.0).",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                    HorizontalDivider()
+                                    val libs = listOf(
+                                        "Kotlin (2.5.0)" to "Apache-2.0 — JetBrains",
+                                        "Compose Multiplatform & Material3 (1.13.0)" to "Apache-2.0 — JetBrains",
+                                        "kotatsu-parsers-redo" to "GPL-3.0 — Kotatsu-Redo Contributors",
+                                        "Coil 3 (3.7.0)" to "Apache-2.0 — Coil Contributors",
+                                        "OkHttp & OkHttp DoH (5.5.1)" to "Apache-2.0 — Square, Inc.",
+                                        "ONNX Runtime (1.32.0)" to "MIT — Microsoft Corporation",
+                                        "Jsoup (1.24.1)" to "MIT — Jonathan Hedley",
+                                        "Kotlinx Coroutines / Serialization" to "Apache-2.0 — JetBrains",
+                                        "Optional ONNX Colorization Models" to "Unlicense (Mini-UNet), MIT (MangaColorV2, ColorUNet-Manga), Apache-2.0 (DDColor), CC-BY-NC-SA-4.0 (Manga Light v6)"
+                                    )
+                                    libs.forEach { (name, license) ->
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(name, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                            Text(license, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                Button(onClick = { showLicensesDialog = false }) { Text("Close") }
+                            }
+                        )
                     }
 
                     manualUpdateRelease?.let { update ->
@@ -2977,7 +3498,7 @@ fun SettingsScreen(
                 }
 
             }
-            statusMessage?.let { msg ->
+            (externalUpdateStatus ?: statusMessage)?.let { msg ->
                 Text(
                     text = msg,
                     style = MaterialTheme.typography.bodyMedium,
@@ -2986,14 +3507,16 @@ fun SettingsScreen(
                 )
             }
         }
+                }
+                VerticalScrollbar(
+                    adapter = rememberScrollbarAdapter(pageScrollState),
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .fillMaxHeight()
+                        .padding(end = 6.dp, top = 8.dp, bottom = 8.dp)
+                )
+            }
+        }
     }
-     (externalUpdateStatus ?: statusMessage)?.let { msg ->
-         Text(
-             text = msg,
-             style = MaterialTheme.typography.bodyMedium,
-             color = MaterialTheme.colorScheme.primary,
-             fontWeight = FontWeight.SemiBold
-         )
-     }
 
  }

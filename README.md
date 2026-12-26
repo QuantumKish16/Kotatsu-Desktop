@@ -1,6 +1,6 @@
 # Kotatsu Desktop
 
-An unofficial desktop port of [Kotatsu-Redo](https://github.com/Kotatsu-Redo/Kotatsu-Redo) built with **Kotlin** and **Compose Multiplatform**, bringing fast multi-source manga discovery, library management, offline reading, external tracker sync, and a customizable desktop reader to **Windows** and **Linux**.
+An unofficial desktop port of [Kotatsu-Redo](https://github.com) built with **Kotlin** and **Compose Multiplatform**, bringing fast multi-source manga discovery, library management, offline reading, external tracker & Kotatsu Server sync, AI-assisted Panel View, and local ONNX manga colorization to **Windows** and **Linux**.
 
 ![Version](https://img.shields.io/github/v/release/QuantumKish16/Kotatsu-Desktop)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux-blue)
@@ -8,120 +8,140 @@ An unofficial desktop port of [Kotatsu-Redo](https://github.com/Kotatsu-Redo/Kot
 ![Compose Multiplatform](https://img.shields.io/badge/Compose-Multiplatform-4285F4)
 [![Release](https://img.shields.io/github/v/release/QuantumKish16/Kotatsu-Desktop?label=latest%20release)](https://github.com/QuantumKish16/Kotatsu-Desktop/releases/latest)
 ![Total Downloads](https://img.shields.io/github/downloads/QuantumKish16/Kotatsu-Desktop/total)
-
 ---
+
 ## 📸 Screenshots
 
-| Library & Global Search | Desktop Manga Reader |
+| Home Dashboard | Browse & Multi-Source Search |
 | :---: | :---: |
-| ![Library and Search](desktopApp/screenshots/Browse.png) | ![Manga Reader](desktopApp/screenshots/Reader.png) |
-| **Offline Downloads** | **10-Category Settings Hub** |
+| ![Home Dashboard](desktopApp/screenshots/Home.png) | ![Library and Search](desktopApp/screenshots/Browse.png) |
+| **Desktop Manga Reader** | **AI Panel Reading Mode** |
+| ![Manga Reader](desktopApp/screenshots/Reader.png) | ![Panel Reading Mode](desktopApp/screenshots/PanelView.png) |
+| **AI Colorization Model Studio** | **Side-by-Side Original vs AI Colorized** |
+| ![AI Colorization Studio](desktopApp/screenshots/AIColorization.png) | ![Original vs Colorized Comparison](desktopApp/screenshots/ColorComparison.png) |
+| **Offline Downloads** | **Settings Hub** |
 | ![Offline Downloads](desktopApp/screenshots/Downloads.png) | ![Settings Hub](desktopApp/screenshots/Settings.png) |
-
-## ✨ Features
-
-### 📚 Multi-Source Catalog & Global Search
-- **1,000+ Manga Sources:** Browse and search across integrated `kotatsu-parsers-redo` sources with language filtering, sorting, and NSFW content controls.
-- **Content-Type & Genre Filters:** Filter your Browse search by **All, Manga, Comics, Manhwa, Manhua, or NSFW** plus interactive **Genre** chips across both global and single-source searches.
-- **Concurrent Global Search & Source Migration:** Search across multiple enabled sources simultaneously, or use **Find Alternatives** on any manga page to migrate your progress and favorites to another source in one click.
-
-### 📖 Desktop-First Manga Reader
-- **Multiple Reading Modes:**
-  - **Standard (Single Page)** *(Default)*
-  - **Two-Page Spread** (ideal for double-page illustrations)
-  - **Webtoon / Vertical Scroll** (with adjustable page width & auto-scroll)
-  - **Horizontal Strip**
-- **Per-Manga Reader Memory & Color Correction:** Remembers your reading mode, reading direction (LTR/RTL), and Webtoon page width individually per title—plus brightness, contrast, grayscale, invert, and blue-light filter adjustments.
-- **Seamless Chapter Transitions:** Navigate effortlessly with arrow keys (`←` / `→`), `Spacebar`, or left/right page edge clicks—automatically advancing to the next or previous chapter at chapter boundaries.
-- **Borderless Fullscreen & Custom Title Bar:** Toggle borderless fullscreen anytime with `F11` (and exit with `Esc`).
-- **Chapter Details Inspector:** View chapter number, volume, scanlator/group, upload date, page progress, and online/offline status directly inside the reader.
-
-### 💾 True Offline Reading & Downloads
-- **Instant Offline Playback:** Downloaded chapters (both extracted image folders and `.cbz` archives) load directly from disk with zero network usage.
-- **Offline Library Badges:** Manga with saved chapters display a **Saved Offline** icon badge on covers across **Favorites** and **History**.
-- **Anti-403 CDN Downloader:** Includes source `Referer` and desktop `User-Agent` headers for reliable chapter downloads.
-
-### 🔔 Tracking, Background System Tray & Backup
-- **Two-Way Tracker Sync (AniList & MangaBaka):** Connect your accounts in **Settings → Tracking & Sync**, link series directly on any manga page, and automatically sync reading progress.
-- **Background System Tray & Chapter Alerts:** Keep Kotatsu Desktop running silently in the system tray when closed (with optional **Start Minimized in Tray on Boot**) to scan **Favorites & History** for new chapters, displaying `+N` badges across both screens alongside native desktop notifications.
-- **In-App Update Notifier & Animated Splash Screen:** Instant startup splash screen and automatic GitHub Release checks on launch with OS-aware one-click downloads.
-- **Network & Proxy Controls:** Built-in DNS-over-HTTPS (`1.1.1.1`, `8.8.8.8`, AdGuard, `0ms`), `wsrv.nl` image optimization proxy, and custom HTTP/SOCKS proxy support.
-- **10-Category Settings Hub & Cross-Platform Backup:** Organized settings with periodic auto-backups, full JSON export/restore, and Android Kotatsu `.bk.zip` backup import.
 
 ---
 
-## 🚀 Installation
+##  Features
 
-Download the latest **`v0.4.1`** build from the [**Releases**](../../releases) page:
+###  Multi-Source Catalog & Global Search
+- **1,000+ Manga Sources:** Browse and search across integrated `kotatsu-parsers-redo` sources with language filtering, sorting (`Popular`, `Latest`, `New`, `Top Rated`), source health/latency diagnostics, and NSFW content controls.
+- **Content-Type & Genre Filters:** Filter your Browse search by **All, Manga, Comics, Manhwa, Manhua, or NSFW** plus interactive **Genre** chips across both global and single-source searches.
+- **Concurrent Global Search & Source Migration:** Search across multiple enabled sources simultaneously without UI blocking, or use **Find Alternatives** on any manga page to migrate your progress and favorites to another source in one click.
+
+###  Desktop-First Manga Reader & AI Panel View
+- **Multiple Reading Modes:**
+  - **Single Page** *(Default — with `Fit Screen`, `Fit Width`, `Fit Height`, `Original Size`, and `LTR`/`RTL` support)*
+  - **Two-Page Spread** *(ideal for double-page illustrations, with spread offset control)*
+  - **Webtoon / Vertical Scroll** *(with adjustable page width %, panel spacing, auto-scroll, and 90° rotation)*
+  - **Horizontal Strip**
+- **AI-Assisted Panel Reading Mode:**
+  - Automatically detects individual manga/comic panels via local ONNX models (`RF-DETR` / `YOLOv26n`) or contour detection, smoothly zooming into each panel following your `LTR` or `RTL` reading direction.
+  - Includes an interactive **Overlay & Boundary Editor** to inspect, add, resize, reorder, or delete panel boxes, plus persistent panel coordinate caching (`~/.kotatsu-desktop/panel_cache`).
+- **Per-Manga Reader Memory & Color Correction:** Remembers your reading mode, reading direction, and Webtoon page width individually per title—plus brightness, contrast, grayscale, invert, and blue-light filter adjustments.
+- **Desktop Controls:** Cursor-centered `Ctrl + Scroll` zoom, drag-to-pan, double-click zoom, mouse back/forward navigation, page bookmarks, auto-hiding HUD, and borderless fullscreen (`F11`).
+
+###  Local AI Manga Colorization (ONNX Runtime)
+Runs **100% locally** on your machine via ONNX Runtime (CPU with optional DirectML GPU acceleration on Windows — no cloud APIs or external accounts required after model download):
+- **10 Verified Open-Source ONNX Models Across 3 Resource Tiers** *(downloaded on demand with SHA-256 verification)*:
+  - **Lightweight:** `Mini-UNet MobileNetV3 (v3.0)` (~15.3 MB, Unlicense), `Manga Colorizer v2 (INT8)` (~31.0 MB, MIT)
+  - **Balanced:** `Manga Colorization v2 (FP16)` (~58.8 MB, MIT), `Manga Colorization v2 (FP16-Safe)` (~58.9 MB, MIT), `ColorUNet-Manga-61M (FP16)` (~63.1 MB, MIT), `DDColor-Tiny Dual-Decoder` (~117.3 MB, Apache-2.0)
+  - **High Quality:** `ColorUNet-Manga-61M (FP32)` (~125.9 MB, MIT), `Manga Light Colorizer v6 (GAN)` (~182.5 MB, CC-BY-NC-SA-4.0), `DDColor Artistic (Large)` (~447.9 MB, Apache-2.0), `DDColor Paper (Large)` (~447.9 MB, Apache-2.0)
+- **Content Presets & 8 Color Styles:** Content-aware presets (`Auto`, `Manga`, `Manhwa / Webtoon`, `Manhua`, `Comics`, `Illustration`, `Dark Ink Wash`) and visual styles (`Natural Anime`, `Vibrant Anime`, `Soft Pastel`, `Cinematic`, `Watercolor`, `Manga Print Color`, `Dark Fantasy`, `Custom Palette`), plus optional color-reference image guidance.
+- **Comparison Previews & CBZ Export:** Interactive **Side-by-Side**, **Before/After Slider**, **Original Only**, **Colorized Only**, and **Model A vs Model B** previews; toggle **Original | AI Colorized** directly in the reader; save colorized PNG pages or **Export CBZ** of an entire colorized chapter without altering original files.
+
+###  True Offline Reading, Downloads & Sync
+- **Instant Offline Playback:** Downloaded chapters (extracted folders and `.cbz`/`.zip` archives) load directly from disk with zero network usage, pause/resume queue controls, and **Saved Offline** cover badges.
+- **Customizable Home Dashboard & Start Screen:** Launch straight into **Home**, **Favorites / Library**, **History**, **Updates**, or **Browse**, with a collapsible navigation sidebar and customizable Home sections.
+- **Two-Way Tracker & Kotatsu Server Sync:** Sync progress with **AniList**, **MangaBaka**, and **Kotatsu Sync Server** (`kotatsuredo.app` or self-hosted `kotatsu-syncserver`), plus JSON backup export/restore and Android Kotatsu `.bk.zip` import.
+- **Background System Tray & Auto-Updater:** Keep Kotatsu Desktop running silently in the system tray (single-instance restored when clicking the desktop shortcut) to check for new chapters and GitHub Releases automatically.
+
+---
+
+##  Installation (`v0.4.8`)
+
+Download the latest **`v0.4.8`** build from the [**Releases**](https://github.com) page:
 
 ### Windows 10 / 11
 
 #### Option 1: Windows Installer (`.msi`) — *Recommended*
-1. Download **`KotatsuDesktop-0.4.1.msi`**.
+1. Download **`KotatsuDesktop-0.4.8.msi`**.
 2. Double-click the installer *(if Windows SmartScreen appears, click **More info → Run anyway**)*.
+   - **Upgrading from an older `0.4.x` release:** Run the `0.4.8` `.msi` directly—Windows Installer upgrades your existing installation automatically while preserving all user data.
 3. Launch **Kotatsu Desktop** from your Desktop shortcut or Start Menu.
 
 #### Option 2: Portable Version (`.zip`) — *No Installation Required*
 1. Download **`KotatsuDesktop-Windows-Portable.zip`**.
-2. Extract the archive anywhere (e.g., Desktop, `D:\`, or a USB drive).
+2. Extract **all files** to a folder (do not launch directly from inside Windows Explorer's ZIP preview).
 3. Open the extracted folder and double-click **`KotatsuDesktop.exe`**.
 
 ### Linux
 
 #### Debian / Ubuntu / Linux Mint (`.deb`)
 ```bash
-sudo apt install ./kotatsu-desktop_0.4.1-1_amd64.deb
+      sudo apt install ./kotatsu-desktop_0.4.8-1_amd64.deb
 ```
-
 #### Fedora / RHEL / openSUSE (`.rpm`)
 ```bash
-sudo dnf install ./kotatsu-desktop-0.4.1-1.x86_64.rpm
+sudo dnf install ./kotatsu-desktop-0.4.8-1.x86_64.rpm
 ```
-
 ### Cross-Platform Runnable JAR (Windows / Linux / macOS)
 Requires **Java 21+** installed on your system:
-```bash
-java -jar KotatsuDesktop-linux-x64-0.4.1.jar
+````bash
+java -jar KotatsuDesktop-linux-x64-0.4.8.jar
 # or on Windows:
-java -jar KotatsuDesktop-windows-x64-0.4.1.jar
-```
-
-> **Note:** All versions store your library, reading history, settings, and downloaded chapters in `~/.kotatsu-desktop` (`%USERPROFILE%\.kotatsu-desktop` on Windows), so switching or upgrading never deletes your data.
+java -jar KotatsuDesktop-windows-x64-0.4.8.jar
+````
+**User Data Preservation**: 
+All builds store your library, reading history, bookmarks, settings, downloads, ONNX models, and caches in ~/.kotatsu-desktop (%USERPROFILE%\.kotatsu-desktop on Windows), completely separate from application binaries.
 
 > [!IMPORTANT]
 > **Troubleshooting Launch & Startup Errors**
-> - **Upgrading from `v0.2.0` or earlier on Windows (`Failed to launch JVM`):** Delete the old installation folder (`C:\Program Files\Kotatsu Desktop` or `C:\Program Files\KotatsuDesktop`) and run the new `.msi` installer again.
+> - **Upgrading from v0.2.0 or earlier on Windows (Failed to launch JVM):** Delete the old installation folder (`C:\Program Files\Kotatsu Desktop` or `C:\Program Files\KotatsuDesktop`) and run the new `.msi` installer again.
 > - **Windows Portable fails to start / missing DLL:** Ensure you extracted **all files** from the `.zip` archive before running `KotatsuDesktop.exe` (do not launch it directly from inside the ZIP preview), or install the [Microsoft Visual C++ Redistributable (x64)](https://aka.ms).
 > - **Blank or glitched window on Wayland / NVIDIA / older GPUs:** Launch with software rendering enabled:
 >   - **Windows (PowerShell):** `\$env:SKIKO_RENDER_API="SOFTWARE"; .\KotatsuDesktop.exe`
->   - **Linux:** `SKIKO_RENDER_API=SOFTWARE /opt/kotatsu-desktop/bin/KotatsuDesktop`
+  >   - **Linux:** `SKIKO_RENDER_API=SOFTWARE /opt/kotatsu-desktop/bin/KotatsuDesktop`
 > - **Runnable `.jar` (`UnsupportedClassVersionError`):** Verify `java -version` shows **JDK 21 or newer** (such as Eclipse Temurin 21 or Azul Zulu 21).
-
----
 
 ## ⌨️ Keyboard Shortcuts
 
 | Key | Action |
 | :--- | :--- |
-| `←` / `→` | Previous / Next page (or switch chapters at chapter boundaries) |
-| `Space` | Next page / chapter |
-| `F11` | Toggle borderless fullscreen |
-| `Esc` | Exit fullscreen or toggle reader HUD |
-| `H` | Toggle reader HUD |
-| `Ctrl` + `+` / `-` / `0` | Zoom in / Zoom out / Reset zoom |
+| `←` /` →` or `Page Up` / `Page Down`| Previous / Next page (respects RTL direction; switches chapters at boundaries) |
+| `Space` / `Shift + Space` | Next / Previous page (or scroll smoothly in Webtoon mode, configurable in Settings)|
+| `Home` / `End` | Jump to first / last page of the chapter |
+| `Backspace` / `Alt + ←` | Navigate backward (automatically ignored while typing in search/filter fields)|
+| `F11`or`F` | Toggle borderless fullscreen|
+| `Esc` | Exit fullscreen, close active dialog/preview, or exit the Reader|
+| `H` | Show / hide Reader HUD|
+| `Ctrl + +` / `Ctrl + -` / `Ctrl + 0` | Zoom in / Zoom out / Reset zoom (or Ctrl + Mouse Wheel at cursor)|
+| `Ctrl + R` / `Ctrl + Shift + R` | Rotate page 90° clockwise / counterclockwise|
+| `N` / `P`| Next / Previous chapter|
+| `B` | Toggle page bookmark|
+| `F / W / G / O` | Fit screen / Fit width / Fit height / Original size (when F fullscreen shortcut is disabled)|
+| `R` | Toggle Right-to-Left / Left-to-Right reading direction|
+| `Ctrl + F`| Focus global search bar outside the Reader|
 
 ---
 
-## 🛠️ Building from Source
-
-### Prerequisites
-- **JDK 21** (Azul Zulu or JetBrains Runtime recommended)
-- **Windows 10/11** (with WiX Toolset 3.x installed for `.msi` packaging) or **Linux** (`rpm`, `fakeroot`, `binutils` for `.deb` / `.rpm` packaging)
+## Building from Source
+ ### Prerequisites
+- JDK 21 (Azul Zulu 21 or JetBrains Runtime recommended)
+- Windows 10/11 (WiX Toolset 3.x is handled automatically via Gradle for .msi packaging) or Linux (rpm, fakeroot, binutils for .deb / .rpm packaging)
 
 ### Run & Package Commands
-```powershell
+```bash
 # Run in development mode
 .\gradlew :desktopApp:run
+
+# Run release build with ProGuard verification
+.\gradlew :desktopApp:runRelease
+
+# Run shared unit tests
+.\gradlew :shared:jvmTest
 
 # Build Windows .msi installer
 .\gradlew :desktopApp:packageMsi
@@ -135,14 +155,22 @@ java -jar KotatsuDesktop-windows-x64-0.4.1.jar
 # Build standalone runnable JAR for current OS
 ./gradlew :desktopApp:packageUberJarForCurrentOS
 ```
+## Acknowledgments & Open-Source Licenses
 
----
+### Upstream Project & Contributors
 
-## 🙏 Acknowledgments
-- Built on top of the open-source parser ecosystem from [Kotatsu-Redo](https://github.com/Kotatsu-Redo/Kotatsu-Redo) [0.1.4].
-- Powered by [JetBrains Compose Multiplatform](https://jetbrains.com) [0.1.7], [Coil 3](https://github.io), and [OkHttp](https://github.io).
+- Built on top of the open-source Kotatsu-Redo project (GPL-3.0) and kotatsu-parsers-redo (GPL-3.0).
+- Credit and appreciation to **Koitharu** (original Kotatsu creator), **ztimms73** (Kotatsu-Redo maintainer), **margacis2** (UI & AI Colorization fork contributions), and all community contributors.
 
----
+### Core Libraries & AI Models
 
-## ⚠️ Disclaimer
-This is an unofficial community desktop port and is not affiliated with the original Kotatsu developers. This application does not host or distribute any manga content; all content is fetched directly from third-party sources configured by the user.
+- **Kotlin** (2.5.0) & **Kotlinx Coroutines / Serialization** — Apache-2.0
+- **JetBrains Compose Multiplatform & Material 3** (1.13.0) — Apache-2.0
+- **Coil 3** (3.7.0) & **OkHttp / DoH** (5.5.1) — Apache-2.0
+- **Microsoft ONNX Runtime** (1.32.0, optional local download) — MIT
+- **Jsoup** (1.24.1) — MIT
+- **Optional ONNX Colorization Models** — Licensed individually by their upstream authors (Unlicense, MIT, Apache-2.0, CC-BY-NC-SA-4.0)
+
+##  Support & License
+
+***If you find Kotatsu Desktop useful, consider supporting development on GitHub Sponsors.***

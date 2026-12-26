@@ -113,525 +113,595 @@ import kotlin.time.Duration.Companion.milliseconds
 
 
 @OptIn(ExperimentalComposeUiApi::class)
-fun main(args: Array<String>) = application {
-    val startMinimized = remember { args.any { it.equals("--minimized", ignoreCase = true) } }
-    val splashAnimThread = remember { if (startMinimized) null else startNativeSplashAnimation() }
-    var userStore by remember { mutableStateOf<UserDataStore?>(null) }
-    var preloadedService by remember { mutableStateOf<MangaService?>(null) }
-    var appSettings by remember { mutableStateOf(AppSettings()) }
-    var startupStatus by remember { mutableStateOf("Loading library & settings...") }
-    val windowState = rememberWindowState(
-        width = 1280.dp,
-        height = 820.dp
-    )
-    var isWindowVisible by remember { mutableStateOf(!startMinimized) }
-    var awtWindowRef by remember { mutableStateOf<java.awt.Window?>(null) }
-
-    fun restoreMainWindow() {
-        windowState.isMinimized = false
-        isWindowVisible = true
-        java.awt.EventQueue.invokeLater {
-            awtWindowRef?.apply {
-                isVisible = true
-                if (this is java.awt.Frame && (extendedState and java.awt.Frame.ICONIFIED != 0)) {
-                    extendedState = java.awt.Frame.NORMAL
-                }
-                toFront()
-                requestFocus()
-            }
-        }
+fun main(args: Array<String>) {
+    if (!SingleInstanceManager.acquireOrNotifyExisting()) {
+        return
     }
+    application {
+        val startMinimized = remember { args.any { it.equals("--minimized", ignoreCase = true) } }
+        val splashAnimThread = remember { if (startMinimized) null else startNativeSplashAnimation() }
 
-
-    var isReadingChapter by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val loadedStore = UserDataStore()
-            val loadedSettings = loadedStore.getSettings()
-            userStore = loadedStore
-            appSettings = loadedSettings
-            val inSeason = isChristmasSeason()
-            val normalizedSettings = when {
-                // Auto-revert once Christmas season ends (after Jan 5)
-                loadedSettings.appThemeMode == AppThemeMode.CHRISTMAS.name && !inSeason -> {
-                    loadedSettings.copy(appThemeMode = loadedSettings.previousThemeMode.ifBlank { AppThemeMode.DARK.name })
-                }
-                // Auto-enable Christmas theme once in December (user can switch back anytime)
-                inSeason && !loadedSettings.christmasAutoOffered2026 -> {
-                    loadedSettings.copy(
-                        previousThemeMode = loadedSettings.appThemeMode,
-                        appThemeMode = AppThemeMode.CHRISTMAS.name,
-                        christmasAutoOffered2026 = true
-                    )
-                }
-                else -> loadedSettings
-            }
-            if (normalizedSettings != loadedSettings) {
-                loadedStore.updateSettings(normalizedSettings)
-            }
-            appSettings = normalizedSettings
-
-            startupStatus = "Initializing manga sources..."
-            val loadedService = MangaService().apply {
-                applyNetworkSettings(loadedSettings)
-            }
-            preloadedService = loadedService
-            // Initialize Coil ImageLoader ONCE at startup instead of on every recomposition
-            SingletonImageLoader.setSafe { context ->
-                val cacheDir = File(System.getProperty("user.home"), ".kotatsu-desktop/image_cache").apply { mkdirs() }
-                ImageLoader.Builder(context)
-                    .maxBitmapSize(Size.ORIGINAL)
-                    .components {
-                        add(OkHttpNetworkFetcherFactory(callFactory = { loadedService.httpClient }))
-                    }
-                    .memoryCache {
-                        MemoryCache.Builder()
-                            .maxSizePercent(context, 0.25)
-                            .build()
-                    }
-                    .diskCache {
-                        DiskCache.Builder()
-                            .directory(cacheDir.toOkioPath())
-                            .maxSizeBytes(512L * 1024L * 1024L)
-                            .build()
-                    }
-                    .build()
-            }
-        }
-        delay(250L.milliseconds) // Brief smooth transition so the splash doesn't flash abruptly
-    }
-
-
-    val appIcon = rememberIcoPainter("app_icon.ico")
-
-    // On Windows with undecorated = true, Maximized gives true borderless fullscreen without AWT exclusive-mode lockups!
-    var isWindowMaximized by remember { mutableStateOf(false) }
-    var isTrueFullscreen by remember { mutableStateOf(false) }
-    var savedFloatingPos by remember { mutableStateOf(windowState.position) }
-    var savedFloatingSize by remember { mutableStateOf(windowState.size) }
-    val isBorderlessFullscreen = isWindowMaximized || isTrueFullscreen
-
-    val trayState = androidx.compose.ui.window.rememberTrayState()
-    LaunchedEffect(trayState, appSettings.runInBackgroundTray, startMinimized) {
-        DesktopNotifier.composeTrayState = if (appSettings.runInBackgroundTray || startMinimized) trayState else null
-    }
-
-    if (appSettings.runInBackgroundTray || startMinimized) {
-        val fallbackTrayIcon = androidx.compose.ui.graphics.vector.rememberVectorPainter(Icons.AutoMirrored.Rounded.MenuBook)
-        Tray(
-            state = trayState,
-            icon = appIcon ?: fallbackTrayIcon,
-            tooltip = "Kotatsu Desktop (Background Updates Active)",
-            onAction = { restoreMainWindow() },
-            menu = {
-                Item("Open Kotatsu Desktop", onClick = { restoreMainWindow() })
-                Separator()
-                Item("Quit Completely", onClick = {
-                    exitApplication()
-                    kotlin.system.exitProcess(0)
-                })
-            }
+//
+//    val startMinimized = remember { args.any { it.equals("--minimized", ignoreCase = true) } }
+//    val splashAnimThread = remember { if (startMinimized) null else startNativeSplashAnimation() }
+        var userStore by remember { mutableStateOf<UserDataStore?>(null) }
+        var preloadedService by remember { mutableStateOf<MangaService?>(null) }
+        var appSettings by remember { mutableStateOf(AppSettings()) }
+        var startupStatus by remember { mutableStateOf("Loading library & settings...") }
+        val windowState = rememberWindowState(
+            width = 1280.dp,
+            height = 820.dp
         )
-    }
+        var isWindowVisible by remember { mutableStateOf(!startMinimized) }
+        var awtWindowRef by remember { mutableStateOf<java.awt.Window?>(null) }
 
-    Window(
-        visible = isWindowVisible,
-        onCloseRequest = {
-            if (appSettings.runInBackgroundTray) {
-                isWindowVisible = false
-            } else {
-                exitApplication()
-            }
-        },
-        state = windowState,
-        undecorated = true,
-        icon = appIcon,
-        title = "Kotatsu Desktop",
-    ) {
-        SideEffect { awtWindowRef = window }
-        var availableAppUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
-        var showAppUpdateDialog by remember { mutableStateOf(false) }
-        var isInstallingUpdate by remember { mutableStateOf(false) }
-        var updateInstallStatus by remember { mutableStateOf("") }
-        val appUpdateScope = rememberCoroutineScope()
-
-
-        fun applyMaximizedBounds(fullscreen: Boolean) {
-            val ge = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment()
-            val screenConfig = window.graphicsConfiguration ?: ge.defaultScreenDevice.defaultConfiguration
-            val bounds = if (fullscreen) {
-                screenConfig.bounds
-            } else {
-                // Respects Windows taskbar cleanly without AWT undecorated bugs
-                val insets = java.awt.Toolkit.getDefaultToolkit().getScreenInsets(screenConfig)
-                val b = screenConfig.bounds
-                java.awt.Rectangle(
-                    b.x + insets.left,
-                    b.y + insets.top,
-                    b.width - insets.left - insets.right,
-                    b.height - insets.top - insets.bottom
-                )
-                ge.maximumWindowBounds
-            }
-            windowState.position = androidx.compose.ui.window.WindowPosition(bounds.x.dp, bounds.y.dp)
-            windowState.size = androidx.compose.ui.unit.DpSize(bounds.width.dp, bounds.height.dp)
-            window.setBounds(bounds.x, bounds.y, bounds.width, bounds.height)
-        }
-
-        fun toggleMaximizeWindow() {
-            if (isWindowMaximized || isTrueFullscreen) {
-                isWindowMaximized = false
-                isTrueFullscreen = false
-                windowState.position = savedFloatingPos
-                windowState.size = savedFloatingSize
-            } else {
-                savedFloatingPos = windowState.position
-                savedFloatingSize = windowState.size
-                isWindowMaximized = true
-                applyMaximizedBounds(fullscreen = false)
-            }
-        }
-
-        fun toggleTrueFullscreen() {
-            if (isTrueFullscreen) {
-                isTrueFullscreen = false
-                if (isWindowMaximized) {
-                    applyMaximizedBounds(fullscreen = false)
-                } else {
-                    windowState.position = savedFloatingPos
-                    windowState.size = savedFloatingSize
+        fun restoreMainWindow() {
+            windowState.isMinimized = false
+            isWindowVisible = true
+            java.awt.EventQueue.invokeLater {
+                val win = awtWindowRef ?: return@invokeLater
+                if (win.isDisplayable) {
+                    if (win is java.awt.Frame && (win.extendedState and java.awt.Frame.ICONIFIED != 0)) {
+                        win.extendedState = java.awt.Frame.NORMAL
+                    }
+                    win.toFront()
+                    win.requestFocus()
                 }
-            } else {
-                if (!isWindowMaximized) {
-                    savedFloatingPos = windowState.position
-                    savedFloatingSize = windowState.size
-                }
-                isTrueFullscreen = true
-                applyMaximizedBounds(fullscreen = true)
             }
         }
 
 
-
+        var isReadingChapter by remember { mutableStateOf(false) }
 
         LaunchedEffect(Unit) {
-            if (appSettings.checkAppUpdatesOnStartup) {
-                val update = AppUpdateChecker.checkForUpdate().getOrNull()
-                if (update != null && update.versionTag != appSettings.skippedAppVersion) {
-                    availableAppUpdate = update
-                    DesktopNotifier.notifyNewChapters(
-                        title = "Kotatsu Desktop Update Available",
-                        message = "${update.title} (${update.versionTag}) is ready to download!"
+            SingleInstanceManager.startListening {
+                restoreMainWindow()
+            }
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val loadedStore = UserDataStore()
+                val loadedSettings = loadedStore.getSettings()
+                userStore = loadedStore
+                appSettings = loadedSettings
+                val inSeason = isChristmasSeason()
+                val normalizedSettings = when {
+                    // Auto-revert once Christmas season ends (after Jan 5)
+                    loadedSettings.appThemeMode == AppThemeMode.CHRISTMAS.name && !inSeason -> {
+                        loadedSettings.copy(appThemeMode = loadedSettings.previousThemeMode.ifBlank { AppThemeMode.DARK.name })
+                    }
+                    // Auto-enable Christmas theme once in December (user can switch back anytime)
+                    inSeason && !loadedSettings.christmasAutoOffered2026 -> {
+                        loadedSettings.copy(
+                            previousThemeMode = loadedSettings.appThemeMode,
+                            appThemeMode = AppThemeMode.CHRISTMAS.name,
+                            christmasAutoOffered2026 = true
+                        )
+                    }
+
+                    else -> loadedSettings
+                }
+                if (normalizedSettings != loadedSettings) {
+                    loadedStore.updateSettings(normalizedSettings)
+                }
+                appSettings = normalizedSettings
+                // Restore saved window geometry
+                val w = normalizedSettings.windowWidth.coerceIn(800, 3840)
+                val h = normalizedSettings.windowHeight.coerceIn(600, 2160)
+                windowState.size = androidx.compose.ui.unit.DpSize(w.dp, h.dp)
+                if (normalizedSettings.windowX >= 0 && normalizedSettings.windowY >= 0) {
+                    windowState.position = androidx.compose.ui.window.WindowPosition(
+                        normalizedSettings.windowX.dp,
+                        normalizedSettings.windowY.dp
                     )
                 }
-            }
-        }
 
-        val rootFocusRequester = remember { FocusRequester() }
-        LaunchedEffect(isBorderlessFullscreen) {
-            runCatching { rootFocusRequester.requestFocus() }
-        }
-
-        val activeThemeMode = remember(appSettings.appThemeMode, appSettings.darkTheme) {
-            runCatching { AppThemeMode.valueOf(appSettings.appThemeMode) }
-                .getOrDefault(if (appSettings.darkTheme) AppThemeMode.DARK else AppThemeMode.LIGHT)
-        }
-        MaterialTheme(
-            colorScheme = resolveColorScheme(activeThemeMode, appSettings)
-        ) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .focusRequester(rootFocusRequester)
-                    .focusable()
-                    .onPreviewKeyEvent { event ->
-                        if (event.type == KeyEventType.KeyDown) {
-                            when {
-                                event.key == Key.F11 -> {
-                                    toggleTrueFullscreen()
-                                    true
-                                }
-                                event.key == Key.Escape && isTrueFullscreen -> {
-                                    toggleTrueFullscreen()
-                                    true
-                                }
-                                else -> false
-                            }
-                        } else {
-                            false
-                        }
-                    },
-                color = MaterialTheme.colorScheme.background
-            ) {
-            LaunchedEffect(Unit) {
-                    withFrameNanos { } // Wait until Compose renders frame 1
-                    splashAnimThread?.interrupt()
-                    runCatching { java.awt.SplashScreen.getSplashScreen()?.close() }
+                startupStatus = "Initializing manga sources..."
+                val loadedService = MangaService().apply {
+                    applyNetworkSettings(loadedSettings)
                 }
+                preloadedService = loadedService
+                // Initialize Coil ImageLoader ONCE at startup instead of on every recomposition
+                SingletonImageLoader.setSafe { context ->
+                    val cacheDir =
+                        File(System.getProperty("user.home"), ".kotatsu-desktop/image_cache").apply { mkdirs() }
+                    val cacheBytes = normalizedSettings.imageCacheSizeMb.coerceIn(128, 4096).toLong() * 1024L * 1024L
+                    ImageLoader.Builder(context)
+                        .maxBitmapSize(Size.ORIGINAL)
+                        .components {
+                            add(OkHttpNetworkFetcherFactory(callFactory = { loadedService.httpClient }))
+                        }
+                        .memoryCache {
+                            MemoryCache.Builder()
+                                .maxSizePercent(context, 0.25)
+                                .build()
+                        }
+                        .diskCache {
+                            DiskCache.Builder()
+                                .directory(cacheDir.toOkioPath())
+                                .maxSizeBytes(cacheBytes)
+                                .build()
+                        }
+                        .build()
+                }
+            }
+            delay(250L.milliseconds) // Brief smooth transition so the splash doesn't flash abruptly
+        }
 
-                Box(modifier = Modifier.fillMaxSize()) {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        //Dark Title Bar
-                        if (!isTrueFullscreen) {
-                            var lastTitleClickMillis by remember { mutableStateOf(0L) }
-                            val titleBarContent: @Composable () -> Unit = {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(34.dp)
-                                        .background(MaterialTheme.colorScheme.surfaceContainer)
-                                        .padding(horizontal = 12.dp)
-                                        .onPointerEvent(
-                                            eventType = PointerEventType.Press,
-                                            pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial
-                                        ) { event ->
-                                            if (event.buttons.isPrimaryPressed) {
-                                                val now = System.currentTimeMillis()
-                                                if (now - lastTitleClickMillis in 40L..350L) {
-                                                    lastTitleClickMillis = 0L
-                                                    toggleMaximizeWindow()
-                                                } else {
-                                                    lastTitleClickMillis = now
+
+        val appIcon = rememberIcoPainter("app_icon.ico")
+
+        // On Windows with undecorated = true, Maximized gives true borderless fullscreen without AWT exclusive-mode lockups!
+        var isWindowMaximized by remember { mutableStateOf(false) }
+        var isTrueFullscreen by remember { mutableStateOf(false) }
+        var savedFloatingPos by remember { mutableStateOf(windowState.position) }
+        var savedFloatingSize by remember { mutableStateOf(windowState.size) }
+        val isBorderlessFullscreen = isWindowMaximized || isTrueFullscreen
+
+        val trayState = androidx.compose.ui.window.rememberTrayState()
+        LaunchedEffect(trayState, appSettings.runInBackgroundTray, startMinimized) {
+            DesktopNotifier.composeTrayState =
+                if (appSettings.runInBackgroundTray || startMinimized) trayState else null
+        }
+
+        if (appSettings.runInBackgroundTray || startMinimized) {
+            val fallbackTrayIcon =
+                androidx.compose.ui.graphics.vector.rememberVectorPainter(Icons.AutoMirrored.Rounded.MenuBook)
+            Tray(
+                state = trayState,
+                icon = appIcon ?: fallbackTrayIcon,
+                tooltip = "Kotatsu Desktop (Background Updates Active)",
+                onAction = { restoreMainWindow() },
+                menu = {
+                    Item("Open Kotatsu Desktop", onClick = { restoreMainWindow() })
+                    Separator()
+                    Item("Quit Completely", onClick = {
+                        exitApplication()
+                        kotlin.system.exitProcess(0)
+                    })
+                }
+            )
+        }
+
+        Window(
+            visible = isWindowVisible,
+            onCloseRequest = {
+                if (appSettings.runInBackgroundTray) {
+                    isWindowVisible = false
+                } else {
+                    exitApplication()
+                }
+            },
+            state = windowState,
+            undecorated = true,
+            icon = appIcon,
+            title = "Kotatsu Desktop",
+        ) {
+            DisposableEffect(window) {
+                awtWindowRef = window
+                onDispose {
+                    if (awtWindowRef === window) awtWindowRef = null
+                }
+            }
+            var availableAppUpdate by remember { mutableStateOf<AppReleaseInfo?>(null) }
+            var showAppUpdateDialog by remember { mutableStateOf(false) }
+            var isInstallingUpdate by remember { mutableStateOf(false) }
+            var updateInstallStatus by remember { mutableStateOf("") }
+            val appUpdateScope = rememberCoroutineScope()
+
+            LaunchedEffect(windowState.size, windowState.position, isBorderlessFullscreen) {
+                if (!isBorderlessFullscreen && userStore != null) {
+                    delay(600L)
+                    val w = windowState.size.width.value.toInt().coerceIn(800, 3840)
+                    val h = windowState.size.height.value.toInt().coerceIn(600, 2160)
+                    val x = windowState.position.x.value.toInt()
+                    val y = windowState.position.y.value.toInt()
+                    if (w != appSettings.windowWidth || h != appSettings.windowHeight || x != appSettings.windowX || y != appSettings.windowY) {
+                        val updated = appSettings.copy(windowWidth = w, windowHeight = h, windowX = x, windowY = y)
+                        appSettings = updated
+                        userStore?.updateSettings(updated)
+                    }
+                }
+            }
+
+
+            fun applyMaximizedBounds(fullscreen: Boolean) {
+                val ge = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment()
+                val screenConfig = window.graphicsConfiguration ?: ge.defaultScreenDevice.defaultConfiguration
+                val bounds = if (fullscreen) {
+                    screenConfig.bounds
+                } else {
+                    // Respects Windows taskbar cleanly without AWT undecorated bugs
+                    val insets = java.awt.Toolkit.getDefaultToolkit().getScreenInsets(screenConfig)
+                    val b = screenConfig.bounds
+                    java.awt.Rectangle(
+                        b.x + insets.left,
+                        b.y + insets.top,
+                        b.width - insets.left - insets.right,
+                        b.height - insets.top - insets.bottom
+                    )
+                    ge.maximumWindowBounds
+                }
+                windowState.position = androidx.compose.ui.window.WindowPosition(bounds.x.dp, bounds.y.dp)
+                windowState.size = androidx.compose.ui.unit.DpSize(bounds.width.dp, bounds.height.dp)
+                window.setBounds(bounds.x, bounds.y, bounds.width, bounds.height)
+            }
+
+            fun toggleMaximizeWindow() {
+                if (isWindowMaximized || isTrueFullscreen) {
+                    isWindowMaximized = false
+                    isTrueFullscreen = false
+                    windowState.position = savedFloatingPos
+                    windowState.size = savedFloatingSize
+                } else {
+                    savedFloatingPos = windowState.position
+                    savedFloatingSize = windowState.size
+                    isWindowMaximized = true
+                    applyMaximizedBounds(fullscreen = false)
+                }
+            }
+
+            fun toggleTrueFullscreen() {
+                if (isTrueFullscreen) {
+                    isTrueFullscreen = false
+                    if (isWindowMaximized) {
+                        applyMaximizedBounds(fullscreen = false)
+                    } else {
+                        windowState.position = savedFloatingPos
+                        windowState.size = savedFloatingSize
+                    }
+                } else {
+                    if (!isWindowMaximized) {
+                        savedFloatingPos = windowState.position
+                        savedFloatingSize = windowState.size
+                    }
+                    isTrueFullscreen = true
+                    applyMaximizedBounds(fullscreen = true)
+                }
+            }
+
+
+
+
+            LaunchedEffect(Unit) {
+                if (appSettings.checkAppUpdatesOnStartup) {
+                    val update = AppUpdateChecker.checkForUpdate().getOrNull()
+                    if (update != null && update.versionTag != appSettings.skippedAppVersion) {
+                        availableAppUpdate = update
+                        DesktopNotifier.notifyNewChapters(
+                            title = "Kotatsu Desktop Update Available",
+                            message = "${update.title} (${update.versionTag}) is ready to download!"
+                        )
+                    }
+                }
+            }
+
+            val rootFocusRequester = remember { FocusRequester() }
+            LaunchedEffect(isBorderlessFullscreen) {
+                runCatching { rootFocusRequester.requestFocus() }
+            }
+
+            val activeThemeMode = remember(appSettings.appThemeMode, appSettings.darkTheme) {
+                runCatching { AppThemeMode.valueOf(appSettings.appThemeMode) }
+                    .getOrDefault(if (appSettings.darkTheme) AppThemeMode.DARK else AppThemeMode.LIGHT)
+            }
+            MaterialTheme(
+                colorScheme = resolveColorScheme(activeThemeMode, appSettings)
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .focusRequester(rootFocusRequester)
+                        .focusable()
+                        .onPreviewKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyDown) {
+                                when {
+                                    event.key == Key.F11 -> {
+                                        toggleTrueFullscreen()
+                                        true
+                                    }
+
+                                    event.key == Key.Escape && isTrueFullscreen -> {
+                                        toggleTrueFullscreen()
+                                        true
+                                    }
+
+                                    else -> false
+                                }
+                            } else {
+                                false
+                            }
+                        },
+                    color = MaterialTheme.colorScheme.background
+                ) {
+                    LaunchedEffect(Unit) {
+                        withFrameNanos { } // Wait until Compose renders frame 1
+                        splashAnimThread?.interrupt()
+                        runCatching { java.awt.SplashScreen.getSplashScreen()?.close() }
+                    }
+
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            //Dark Title Bar
+                            if (!isTrueFullscreen) {
+                                var lastTitleClickMillis by remember { mutableStateOf(0L) }
+                                val titleBarContent: @Composable () -> Unit = {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(34.dp)
+                                            .background(MaterialTheme.colorScheme.surfaceContainer)
+                                            .padding(horizontal = 12.dp)
+                                            .onPointerEvent(
+                                                eventType = PointerEventType.Press,
+                                                pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial
+                                            ) { event ->
+                                                if (event.buttons.isPrimaryPressed) {
+                                                    val now = System.currentTimeMillis()
+                                                    if (now - lastTitleClickMillis in 40L..350L) {
+                                                        lastTitleClickMillis = 0L
+                                                        toggleMaximizeWindow()
+                                                    } else {
+                                                        lastTitleClickMillis = now
+                                                    }
                                                 }
-                                            }
-                                        },
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Box(
-                                        modifier = Modifier.size(width = 24.dp, height = 24.dp),
-                                        contentAlignment = Alignment.BottomStart
+                                            },
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        if (appIcon != null) {
-                                            Image(
-                                                painter = appIcon,
-                                                contentDescription = "Kotatsu Logo",
-                                                modifier = Modifier.size(18.dp).clip(RoundedCornerShape(4.dp))
+                                        Box(
+                                            modifier = Modifier.size(width = 24.dp, height = 24.dp),
+                                            contentAlignment = Alignment.BottomStart
+                                        ) {
+                                            if (appIcon != null) {
+                                                Image(
+                                                    painter = appIcon,
+                                                    contentDescription = "Kotatsu Desktop Logo",
+                                                    modifier = Modifier.size(18.dp).clip(RoundedCornerShape(4.dp))
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                                                    contentDescription = "Kotatsu Desktop Logo",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                            if (activeThemeMode == AppThemeMode.CHRISTMAS) {
+                                                SantaHatBadge(
+                                                    modifier = Modifier
+                                                        .size(13.dp)
+                                                        .align(Alignment.TopEnd)
+                                                        .offset(x = (-6).dp, y = 0.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = "Kotatsu Desktop",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(
+                                            onClick = { windowState.isMinimized = true },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Remove,
+                                                contentDescription = "Minimize",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { toggleMaximizeWindow() },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isWindowMaximized) {
+                                                    Icons.Rounded.FilterNone
+                                                } else {
+                                                    Icons.Rounded.CropSquare
+                                                },
+                                                contentDescription = if (isWindowMaximized) "Restore" else "Maximize",
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                if (appSettings.runInBackgroundTray) isWindowVisible =
+                                                    false else exitApplication()
+                                            },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Close,
+                                                contentDescription = "Close",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                if (isWindowMaximized) {
+                                    titleBarContent()
+                                } else {
+                                    WindowDraggableArea {
+                                        titleBarContent()
+                                    }
+                                }
+                            }
+
+                            availableAppUpdate?.let { update ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.SystemUpdateAlt, contentDescription = null)
+                                        Text(
+                                            text = "New update available: ${update.title} (${update.versionTag})",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        TextButton(onClick = { showAppUpdateDialog = true }) {
+                                            Text("What's New")
+                                        }
+                                        if (isInstallingUpdate) {
+                                            Text(
+                                                text = updateInstallStatus,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold
                                             )
                                         } else {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Rounded.MenuBook,
-                                                contentDescription = "Kotatsu Logo",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                        if (activeThemeMode == AppThemeMode.CHRISTMAS) {
-                                            SantaHatBadge(
-                                                modifier = Modifier
-                                                    .size(13.dp)
-                                                    .align(Alignment.TopEnd)
-                                                    .offset(x = (-6).dp, y = 0.dp)
-                                            )
-                                        }
-                                    }
-                                    Text(
-                                        text = "Kotatsu Desktop",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    IconButton(
-                                        onClick = { windowState.isMinimized = true },
-                                        modifier = Modifier.size(28.dp)
-                                    ) {
-                                        Icon(Icons.Rounded.Remove, contentDescription = "Minimize", modifier = Modifier.size(16.dp))
-                                    }
-                                    IconButton(
-                                        onClick = { toggleMaximizeWindow() },
-                                        modifier = Modifier.size(28.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isWindowMaximized) {
-                                                Icons.Rounded.FilterNone
-                                            } else {
-                                                Icons.Rounded.CropSquare
-                                            },
-                                            contentDescription = if (isWindowMaximized) "Restore" else "Maximize",
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            if (appSettings.runInBackgroundTray) isWindowVisible = false else exitApplication()
-                                        },
-                                        modifier = Modifier.size(28.dp)
-                                    ) {
-                                        Icon(Icons.Rounded.Close, contentDescription = "Close", modifier = Modifier.size(16.dp))
-                                    }
-                                }
-                            }
-                            if (isWindowMaximized) {
-                                titleBarContent()
-                            } else {
-                                WindowDraggableArea {
-                                    titleBarContent()
-                                }
-                            }
-                        }
-
-                    availableAppUpdate?.let { update ->
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Icon(Icons.Rounded.SystemUpdateAlt, contentDescription = null)
-                                Text(
-                                    text = "New update available: ${update.title} (${update.versionTag})",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                TextButton(onClick = { showAppUpdateDialog = true }) {
-                                    Text("What's New")
-                                }
-                                if (isInstallingUpdate) {
-                                    Text(
-                                        text = updateInstallStatus,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                } else {
-                                    Button(
-                                        onClick = {
-                                            isInstallingUpdate = true
-                                            appUpdateScope.launch {
-                                                AppUpdateChecker.downloadAndInstallUpdate(update) { _, status ->
-                                                    updateInstallStatus = status
-                                                }.onSuccess {
-                                                    isWindowVisible = false
-                                                    appSettings = appSettings.copy(runInBackgroundTray = false)
-                                                    exitApplication()
-                                                    kotlin.system.exitProcess(0)
-                                                }.onFailure {
-                                                    isInstallingUpdate = false
-                                                    openUrlCrossPlatform(AppUpdateChecker.getBestDownloadUrl(update))
+                                            Button(
+                                                onClick = {
+                                                    isInstallingUpdate = true
+                                                    appUpdateScope.launch {
+                                                        AppUpdateChecker.downloadAndInstallUpdate(update) { _, status ->
+                                                            updateInstallStatus = status
+                                                        }.onSuccess {
+                                                            isWindowVisible = false
+                                                            appSettings = appSettings.copy(runInBackgroundTray = false)
+                                                            exitApplication()
+                                                            kotlin.system.exitProcess(0)
+                                                        }.onFailure {
+                                                            isInstallingUpdate = false
+                                                            openUrlCrossPlatform(
+                                                                AppUpdateChecker.getBestDownloadUrl(
+                                                                    update
+                                                                )
+                                                            )
+                                                        }
+                                                    }
                                                 }
+                                            ) {
+                                                Text("Install & Restart")
                                             }
                                         }
-                                    ) {
-                                        Text("Install & Restart")
-                                    }
-                                }
-                                IconButton(
-                                    onClick = { availableAppUpdate = null },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Dismiss", modifier = Modifier.size(16.dp))
-                                }
-                            }
-                        }
-                    }
-
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        val readyStore = userStore
-                        val readyService = preloadedService
-                        androidx.compose.animation.Crossfade(
-                            targetState = readyStore != null && readyService != null,
-                            animationSpec = androidx.compose.animation.core.tween(durationMillis = 220),
-                            label = "StartupCrossfade"
-                        ) { isReady ->
-                            if (!isReady) {
-                                AppSplashScreen(
-                                    appIcon = appIcon,
-                                    statusText = startupStatus
-                                )
-                            } else {
-                                KotatsuApp(
-                                    userStore = readyStore!!,
-                                    preloadedService = readyService!!,
-                                    appSettings = appSettings,
-                                    isFullscreen = isBorderlessFullscreen,
-                                    onToggleFullscreen = { toggleTrueFullscreen() },
-                                    onReadingStateChanged = { isReadingChapter = it },
-                                    onSettingsChanged = { updated ->
-                                        readyStore.updateSettings(updated)
-                                        appSettings = updated
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    }
-                    // Edge & Corner Resize Handles when floating (not maximized/fullscreen)
-                    if (!isWindowMaximized && !isTrueFullscreen) {
-                        val edgeSize = 7.dp
-                        val minW = 720.dp
-                        val minH = 520.dp
-
-                        // Right edge
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .fillMaxHeight()
-                                .width(edgeSize)
-                                .pointerInput(Unit) {
-                                    detectDragGestures { change, dragAmount ->
-                                        change.consume()
-                                        val newW = (windowState.size.width + dragAmount.x.toDp()).coerceAtLeast(minW)
-                                        windowState.size = windowState.size.copy(width = newW)
-                                    }
-                                }
-                        )
-                        // Bottom edge
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .height(edgeSize)
-                                .pointerInput(Unit) {
-                                    detectDragGestures { change, dragAmount ->
-                                        change.consume()
-                                        val newH = (windowState.size.height + dragAmount.y.toDp()).coerceAtLeast(minH)
-                                        windowState.size = windowState.size.copy(height = newH)
-                                    }
-                                }
-                        )
-                        // Bottom-Right corner
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .size(14.dp)
-                                .pointerInput(Unit) {
-                                    detectDragGestures { change, dragAmount ->
-                                        change.consume()
-                                        val newW = (windowState.size.width + dragAmount.x.toDp()).coerceAtLeast(minW)
-                                        val newH = (windowState.size.height + dragAmount.y.toDp()).coerceAtLeast(minH)
-                                        windowState.size = androidx.compose.ui.unit.DpSize(newW, newH)
-                                    }
-                                }
-                        )
-                        // Left edge
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.CenterStart)
-                                .fillMaxHeight()
-                                .width(edgeSize)
-                                .pointerInput(Unit) {
-                                    detectDragGestures { change, dragAmount ->
-                                        change.consume()
-                                        val dx = dragAmount.x.toDp()
-                                        val newW = (windowState.size.width - dx).coerceAtLeast(minW)
-                                        if (newW > minW) {
-                                            windowState.size = windowState.size.copy(width = newW)
-                                            windowState.position = androidx.compose.ui.window.WindowPosition(
-                                                x = windowState.position.x + dx,
-                                                y = windowState.position.y
+                                        IconButton(
+                                            onClick = { availableAppUpdate = null },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Close,
+                                                contentDescription = "Dismiss",
+                                                modifier = Modifier.size(16.dp)
                                             )
                                         }
                                     }
                                 }
-                        )
+                            }
+
+                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                val readyPair = if (userStore != null && preloadedService != null) {
+                                    userStore!! to preloadedService!!
+                                } else null
+                                androidx.compose.animation.Crossfade(
+                                    targetState = readyPair,
+                                    animationSpec = androidx.compose.animation.core.tween(durationMillis = 220),
+                                    label = "StartupCrossfade"
+                                ) { pair ->
+                                    if (pair == null) {
+                                        AppSplashScreen(
+                                            appIcon = appIcon,
+                                            statusText = startupStatus
+                                        )
+                                    } else {
+                                        KotatsuApp(
+                                            userStore = pair.first,
+                                            preloadedService = pair.second,
+                                            appSettings = appSettings,
+                                            isFullscreen = isBorderlessFullscreen,
+                                            onToggleFullscreen = { toggleTrueFullscreen() },
+                                            onReadingStateChanged = { isReadingChapter = it },
+                                            onSettingsChanged = { updated ->
+                                                pair.first.updateSettings(updated)
+                                                appSettings = updated
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+
+                        }
+                        // Edge & Corner Resize Handles when floating (not maximized/fullscreen)
+                        if (!isWindowMaximized && !isTrueFullscreen) {
+                            val edgeSize = 7.dp
+                            val minW = 720.dp
+                            val minH = 520.dp
+
+                            // Right edge
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .fillMaxHeight()
+                                    .width(edgeSize)
+                                    .pointerInput(Unit) {
+                                        detectDragGestures { change, dragAmount ->
+                                            change.consume()
+                                            val newW =
+                                                (windowState.size.width + dragAmount.x.toDp()).coerceAtLeast(minW)
+                                            windowState.size = windowState.size.copy(width = newW)
+                                        }
+                                    }
+                            )
+                            // Bottom edge
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .height(edgeSize)
+                                    .pointerInput(Unit) {
+                                        detectDragGestures { change, dragAmount ->
+                                            change.consume()
+                                            val newH =
+                                                (windowState.size.height + dragAmount.y.toDp()).coerceAtLeast(minH)
+                                            windowState.size = windowState.size.copy(height = newH)
+                                        }
+                                    }
+                            )
+                            // Bottom-Right corner
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(14.dp)
+                                    .pointerInput(Unit) {
+                                        detectDragGestures { change, dragAmount ->
+                                            change.consume()
+                                            val newW =
+                                                (windowState.size.width + dragAmount.x.toDp()).coerceAtLeast(minW)
+                                            val newH =
+                                                (windowState.size.height + dragAmount.y.toDp()).coerceAtLeast(minH)
+                                            windowState.size = androidx.compose.ui.unit.DpSize(newW, newH)
+                                        }
+                                    }
+                            )
+                            // Left edge
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .fillMaxHeight()
+                                    .width(edgeSize)
+                                    .pointerInput(Unit) {
+                                        detectDragGestures { change, dragAmount ->
+                                            change.consume()
+                                            val dx = dragAmount.x.toDp()
+                                            val newW = (windowState.size.width - dx).coerceAtLeast(minW)
+                                            if (newW > minW) {
+                                                windowState.size = windowState.size.copy(width = newW)
+                                                windowState.position = androidx.compose.ui.window.WindowPosition(
+                                                    x = windowState.position.x + dx,
+                                                    y = windowState.position.y
+                                                )
+                                            }
+                                        }
+                                    }
+                            )
 //                        // Top edge
 //                        Box(
 //                            modifier = Modifier
@@ -653,19 +723,18 @@ fun main(args: Array<String>) = application {
 //                                    }
 //                                }
 //                        )
-                    }
+                        }
 
+                    }
+                    AnimatedVisibility(
+                        visible = appSettings.christmasSnowEnabled && !isReadingChapter,
+                        enter = fadeIn(animationSpec = androidx.compose.animation.core.tween(durationMillis = 500)),
+                        exit = fadeOut(animationSpec = androidx.compose.animation.core.tween(durationMillis = 450))
+                    ) {
+                        ChristmasSnowOverlay()
+                    }
                 }
-            AnimatedVisibility(
-                visible = appSettings.christmasSnowEnabled && !isReadingChapter,
-                enter = fadeIn(animationSpec = androidx.compose.animation.core.tween(durationMillis = 500)),
-                exit = fadeOut(animationSpec = androidx.compose.animation.core.tween(durationMillis = 450))
-            ) {
-                ChristmasSnowOverlay()
-            }
-        }
-                if (showAppUpdateDialog && availableAppUpdate != null) {
-                    val update = availableAppUpdate!!
+                availableAppUpdate?.takeIf { showAppUpdateDialog }?.let { update ->
                     AlertDialog(
                         onDismissRequest = { showAppUpdateDialog = false },
                         title = {
@@ -714,7 +783,7 @@ fun main(args: Array<String>) = application {
                                                 exitApplication()
                                                 kotlin.system.exitProcess(0)
                                             }.onFailure {
-                                            isInstallingUpdate = false
+                                                isInstallingUpdate = false
                                                 openUrlCrossPlatform(AppUpdateChecker.getBestDownloadUrl(update))
                                                 showAppUpdateDialog = false
                                             }
@@ -746,7 +815,8 @@ fun main(args: Array<String>) = application {
                     )
                 }
 
-                }
             }
+        }
 
+    }
 }

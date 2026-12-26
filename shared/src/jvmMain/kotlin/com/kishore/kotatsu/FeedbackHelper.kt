@@ -20,8 +20,8 @@ enum class FeedbackCategory(
 }
 
 object FeedbackHelper {
-    private const val REPO_ISSUES_URL = "https://github.com"
-    const val APP_VERSION = "0.3.0"
+    private const val REPO_ISSUES_URL = "https://github.com/QuantumKish16/Kotatsu-Desktop/issues/new"
+    const val APP_VERSION = "0.4.8"
 
     private val recentLogs = ArrayDeque<String>(25)
 
@@ -29,11 +29,11 @@ object FeedbackHelper {
     fun logError(tag: String, message: String, throwable: Throwable? = null) {
         val timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss"))
         val errorDetail = if (throwable != null) {
-            "(throwable::class.simpleName: {throwable.message})"
+            "(${throwable::class.simpleName}: ${throwable.message})"
         } else {
             ""
         }
-        val entry = "[/(timestamp] [/)tag] message errorDetail".trim()
+        val entry = "[$timestamp] [$tag] $message $errorDetail".trim()
         if (recentLogs.size >= 25) {
             recentLogs.removeFirst()
         }
@@ -58,17 +58,17 @@ object FeedbackHelper {
 
         return buildString {
             appendLine("### Environment & Diagnostics")
-            appendLine("- **App Version:** Kotatsu Desktop v\$APP_VERSION")
-            appendLine("- **OS:** \$osName osVer (osArch)")
-            appendLine("- **Java Runtime:** javaVer (javaVendor)")
+            appendLine("- **App Version:** Kotatsu Desktop v$APP_VERSION")
+            appendLine("- **OS:** $osName $osVer ($osArch)")
+            appendLine("- **Java Runtime:** $javaVer ($javaVendor)")
             if (appSettings != null) {
-                appendLine("- **Settings:** Lang=appSettings.defaultLanguage, Reader={appSettings.defaultReaderModeName}, Preload=appSettings.preloadPagesCount, HideNSFW={appSettings.hideNsfw}")
+                appendLine("- **Settings:** Lang=${appSettings.defaultLanguage}, Reader=${appSettings.defaultReaderModeName}, Preload=${appSettings.preloadPagesCount}, HideNSFW=${appSettings.hideNsfw}")
             }
             if (!sourceName.isNullOrBlank()) {
-                appendLine("- **Source:** \$sourceName")
+                appendLine("- **Source:** $sourceName")
             }
             if (!mangaTitle.isNullOrBlank()) {
-                appendLine("- **Manga:** \$mangaTitle")
+                appendLine("- **Manga:** $mangaTitle")
             }
             if (!errorDetails.isNullOrBlank()) {
                 appendLine()

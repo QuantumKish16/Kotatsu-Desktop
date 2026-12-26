@@ -1,5 +1,6 @@
 package com.kishore.kotatsu
 
+import com.kishore.kotatsu.ai.colorization.ColorizationEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,6 +36,12 @@ object OnnxRuntimeLoader {
 
     @Volatile
     private var cachedEngine: PanelDetectorEngine? = null
+
+    @Volatile
+    private var cachedColorizationEngine: ColorizationEngine? = null
+
+    @Volatile
+    private var sharedBridgeLoader: IsolatedOrtClassLoader? = null
 
     private val runtimeDir: File by lazy {
         File(System.getProperty("user.home"), ".kotatsu-desktop/runtime").apply { mkdirs() }
@@ -72,10 +79,10 @@ object OnnxRuntimeLoader {
                             onProgress(p)
                         }
                     }
-                    val bridgeLoader = IsolatedOrtClassLoader(
+                    val bridgeLoader = sharedBridgeLoader ?: IsolatedOrtClassLoader(
                         urls = arrayOf(jarFile.toURI().toURL()),
                         parent = OnnxRuntimeLoader::class.java.classLoader
-                    )
+                    ).also { sharedBridgeLoader = it }
                     val implClass = bridgeLoader.loadClass("com.kishore.kotatsu.OnnxRuntimeEngineImpl")
                     val instance = implClass.getDeclaredConstructor().newInstance() as PanelDetectorEngine
                     cachedEngine = instance
@@ -84,6 +91,41 @@ object OnnxRuntimeLoader {
                         .protectionDomain?.codeSource?.location
                     panelLog("ONNX Runtime loaded from: $ortSource | expected jarFile=${jarFile.absolutePath} (exists=${jarFile.exists()})")
 
+                    _runtimeStatus.value = RuntimeDownloadStatus.Ready
+                    instance
+                }.onFailure { err ->
+                    _runtimeStatus.value = RuntimeDownloadStatus.Error(err.message ?: "Runtime download failed")
+                }
+            }
+        }
+
+    suspend fun getOrInstallColorizationEngine(onProgress: (Float) -> Unit = {}): Result<ColorizationEngine> =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                cachedColorizationEngine?.let {
+                    _runtimeStatus.value = RuntimeDownloadStatus.Ready
+                    return@withContext Result.success(it)
+                }
+
+                runCatching {
+                    if (!isInstalled()) {
+                        _runtimeStatus.value = RuntimeDownloadStatus.Downloading(0f, "Downloading ONNX Runtime engine...")
+                        downloadAndSlimJar { p ->
+                            _runtimeStatus.value = RuntimeDownloadStatus.Downloading(
+                                progress = p * 0.9f,
+                                stage = if (p < 0.99f) "Downloading ONNX Runtime (${(p * 100).toInt()}%)..."
+                                else "Extracting native runtime..."
+                            )
+                            onProgress(p)
+                        }
+                    }
+                    val bridgeLoader = sharedBridgeLoader ?: IsolatedOrtClassLoader(
+                        urls = arrayOf(jarFile.toURI().toURL()),
+                        parent = OnnxRuntimeLoader::class.java.classLoader
+                    ).also { sharedBridgeLoader = it }
+                    val implClass = bridgeLoader.loadClass("com.kishore.kotatsu.ai.colorization.OnnxColorizationEngineImpl")
+                    val instance = implClass.getDeclaredConstructor().newInstance() as ColorizationEngine
+                    cachedColorizationEngine = instance
                     _runtimeStatus.value = RuntimeDownloadStatus.Ready
                     instance
                 }.onFailure { err ->
@@ -102,7 +144,9 @@ object OnnxRuntimeLoader {
 
                 // 1. Define OnnxRuntimeEngineImpl (and its inner classes) directly inside this loader
                 //    by reading its .class resource bytes from the parent loader
-                if (name.startsWith("com.kishore.kotatsu.OnnxRuntimeEngineImpl")) {
+                if (name.startsWith("com.kishore.kotatsu.OnnxRuntimeEngineImpl") ||
+                    name.startsWith("com.kishore.kotatsu.ai.colorization.OnnxColorizationEngineImpl")
+                ) {
                     val path = name.replace('.', '/') + ".class"
                     val bytes = parent.getResourceAsStream(path)?.use { it.readBytes() }
                         ?: throw ClassNotFoundException(name)
