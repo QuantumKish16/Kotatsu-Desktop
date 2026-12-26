@@ -268,6 +268,10 @@ internal fun startNativeSplashAnimation(): Thread? {
         val barHeight = 4
         val barX = (bounds.width - barWidth) / 2
         val barY = bounds.height - 32
+        val version = "v${AppUpdateChecker.CURRENT_VERSION}"
+        g.font = java.awt.Font("Segoe UI", java.awt.Font.BOLD, 13)
+        g.color = java.awt.Color(130, 177, 255)
+        g.drawString(version, (bounds.width - g.fontMetrics.stringWidth(version)) / 2, 172)
         var step = 0
 
         try {

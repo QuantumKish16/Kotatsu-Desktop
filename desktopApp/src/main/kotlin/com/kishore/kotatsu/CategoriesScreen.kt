@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -19,7 +20,8 @@ internal fun CategoriesScreen(
     userStore: UserDataStore,
     favoritesList: List<SavedManga>,
     onDataChanged: () -> Unit,
-    onOpenLibrary: () -> Unit
+    onOpenLibrary: () -> Unit,
+    appSettings: AppSettings,
 ) {
     var categories by remember { mutableStateOf(userStore.getCategories()) }
     var newCategoryName by remember { mutableStateOf("") }
@@ -87,8 +89,17 @@ internal fun CategoriesScreen(
                 )
             }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                itemsIndexed(categories, key = { _, c -> c.id }) { index, cat ->
+            val categoriesListState = rememberLazyListState()
+
+            LazyColumn(
+                state = categoriesListState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .smoothScroll(categoriesListState, appSettings),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+
+            itemsIndexed(categories, key = { _, c -> c.id }) { index, cat ->
                     val count = favoritesList.count { cat.id in it.categoryIds }
                     Surface(
                         shape = RoundedCornerShape(8.dp),

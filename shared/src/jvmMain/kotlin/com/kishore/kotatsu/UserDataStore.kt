@@ -251,7 +251,7 @@ data class AppSettings(
     val autoBindAttemptedIds: Set<Long> = emptySet(),
     // Windows Desktop Complete Edition Extensions
     val lastActiveTab: String = "HOME",
-    val sidebarCollapsed: Boolean = false,
+    val sidebarCollapsed: Boolean = true,
     val windowWidth: Int = 1280,
     val windowHeight: Int = 820,
     val windowX: Int = -1,
@@ -306,6 +306,7 @@ data class AppSettings(
     val colorizationPreserveLineArt: Boolean = true,
     val colorizationAutoDownloaded: Boolean = false,
     val panelOnboardingSeen: Boolean = false,
+    val startScreen: String = "HOME",
 )
 
 @Serializable

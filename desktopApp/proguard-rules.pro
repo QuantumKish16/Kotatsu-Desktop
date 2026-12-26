@@ -7,6 +7,8 @@
 -dontwarn ai.onnxruntime.**
 -keep class com.kishore.kotatsu.OnnxRuntimeEngineImpl { *; }
 -keep class com.kishore.kotatsu.OnnxRuntimeEngineImpl$* { *; }
+-keep class com.kishore.kotatsu.ai.colorization.OnnxColorizationEngineImpl { *; }
+-keep class com.kishore.kotatsu.ai.colorization.OnnxColorizationEngineImpl$* { *; }
 
 # 1. Keep App Entry Point (main.kt compiles to MainKt)
 -keep public class com.kishore.kotatsu.MainKt {
@@ -55,3 +57,4 @@
 -keep class okio.*Kt$* { *; }
 -keep class okhttp3.*Kt { *; }
 -keep class coil3.**Kt { *; }
+

@@ -38,7 +38,13 @@ configurations.matching { it.name.contains("proguard", ignoreCase = true) }.all 
 configurations.matching { it.name.endsWith("RuntimeClasspath", ignoreCase = true) }.all {
     exclude(group = "com.microsoft.onnxruntime", module = "onnxruntime")
 }
-
+configurations.all {
+    resolutionStrategy.eachDependency {
+        if (requested.group == "org.jetbrains.kotlin" && requested.name.startsWith("kotlin-stdlib")) {
+            useVersion("2.4.21")
+        }
+    }
+}
 tasks.withType<Jar> {
     manifest {
         attributes["SplashScreen-Image"] = "splash.png"
@@ -48,12 +54,10 @@ tasks.withType<Jar> {
 compose.desktop {
     application {
         mainClass = "com.kishore.kotatsu.MainKt"
-        jvmArgs("-splash:\$APPDIR/resources/splash.png")
+        jvmArgs($$"-splash:$APPDIR/resources/common/splash.png")
 
         buildTypes.release.proguard {
-            isEnabled.set(true)
-            version.set("7.10.0")
-            configurationFiles.from(project.file("proguard-rules.pro"))
+            isEnabled.set(false)
         }
         nativeDistributions {
             appResourcesRootDir.set(project.layout.projectDirectory.dir("resources"))

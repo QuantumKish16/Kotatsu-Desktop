@@ -334,12 +334,17 @@ fun ReadingHistoryScreen(
                     )
                 }
             } else {
+                val homeListState = rememberLazyListState()
                 LazyColumn(
-                    state = historyListState,
-                    modifier = Modifier.fillMaxSize().smoothScroll(historyListState, appSettings),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    state = homeListState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .smoothScroll(homeListState,appSettings),
+                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(22.dp)
                 ) {
-                    groupedHistory.forEach { (dateHeader, entriesForDate) ->
+
+                groupedHistory.forEach { (dateHeader, entriesForDate) ->
                         item(key = "header_$dateHeader") {
                             Text(
                                 text = dateHeader,

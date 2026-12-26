@@ -139,6 +139,14 @@ fun KotatsuApp(
     onToggleFullscreen: () -> Unit = {},
     onReadingStateChanged: (Boolean) -> Unit = {},
 ) {
+
+    var selectedTab by remember {
+        mutableStateOf(
+            runCatching { AppTab.valueOf(appSettings.startScreen) }
+                .getOrDefault(AppTab.HOME)
+        )
+    }
+
     LaunchedEffect(
         appSettings.proxyEnabled,
         appSettings.proxyType,
@@ -164,6 +172,7 @@ fun KotatsuApp(
     val colorizationService = remember {
         ColorizationService(ColorizationModelManager())
     }
+
 
     TrackTextInputFocusHost {
     val isTextInputFocused = LocalIsTextInputFocused.current
@@ -551,7 +560,7 @@ fun KotatsuApp(
 
 
         else -> {
-            val isCollapsed = appSettings.sidebarCollapsed
+            var isCollapsed by remember { mutableStateOf(true) }
             val sidebarWidth by animateDpAsState(
                 targetValue = if (isCollapsed) 64.dp else 208.dp,
                 animationSpec = tween(durationMillis = 180),
@@ -676,9 +685,7 @@ fun KotatsuApp(
                             }
                             IconButton(
                                 modifier = Modifier.size(32.dp),
-                                onClick = {
-                                    onSettingsChanged(appSettings.copy(sidebarCollapsed = !isCollapsed))
-                                }
+                                onClick = { isCollapsed = !isCollapsed }
                             ) {
                                 Icon(
                                     if (isCollapsed) Icons.AutoMirrored.Rounded.MenuOpen else Icons.Rounded.Menu,
@@ -686,6 +693,7 @@ fun KotatsuApp(
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
+
                         }
 
                         HorizontalDivider(
@@ -1041,7 +1049,8 @@ fun KotatsuApp(
                             userStore = userStore,
                             favoritesList = favoritesList,
                             onDataChanged = { refreshUserData() },
-                            onOpenLibrary = { navigateToTab(AppTab.FAVORITES) }
+                            onOpenLibrary = { navigateToTab(AppTab.FAVORITES) },
+                            appSettings = appSettings,
                         )
 
                         AppTab.BOOKMARKS -> BookmarksScreen(

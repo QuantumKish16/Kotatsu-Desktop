@@ -371,6 +371,39 @@ fun SettingsScreen(
 
             when (currentScreen) {
                 SettingsSubScreen.APPEARANCE -> {
+
+                    var showStartScreenDialog by remember { mutableStateOf(false) }
+
+                    val startScreenOptions = listOf(
+                        "HOME" to "Home",
+                        "FAVORITES" to "Favorites / Library",
+                        "HISTORY" to "History",
+                        "UPDATES" to "Updates",
+                        "BROWSE" to "Browse"
+                    )
+                    val currentStartScreenLabel = startScreenOptions
+                        .firstOrNull { it.first == appSettings.startScreen }?.second ?: "Home"
+
+                    PreferenceClickRow(
+                        title = "Start Screen",
+                        subtitle = "Choose which screen opens when the app launches ($currentStartScreenLabel)",
+                        icon = Icons.Rounded.Home,
+                        onClick = { showStartScreenDialog = true }
+                    )
+
+                    if (showStartScreenDialog) {
+                        SingleChoicePreferenceDialog(
+                            title = "Start Screen",
+                            options = startScreenOptions,
+                            selectedValue = appSettings.startScreen,
+                            onSelect = { chosenKey ->
+                                onSettingsChanged(appSettings.copy(startScreen = chosenKey))
+                                showStartScreenDialog = false
+                            },
+                            onDismiss = { showStartScreenDialog = false }
+                        )
+                    }
+
                     var showThemeDialog by remember { mutableStateOf(false) }
                     var showCustomThemeDialog by remember { mutableStateOf(false) }
                     var showLanguageDialog by remember { mutableStateOf(false) }
@@ -3205,7 +3238,7 @@ fun SettingsScreen(
                             }
 
                             Text(
-                                "An unofficial community-developed desktop fork of Kotatsu-Redo, bringing manga discovery, library management, offline reading and AI-assisted manga colorization to Windows.",
+                                "An unofficial community-developed desktop fork of Kotatsu-Redo, bringing manga discovery, library management, offline reading and AI-assisted manga colorization.",
                                 style = MaterialTheme.typography.bodyMedium
                             )
 
@@ -3299,11 +3332,6 @@ fun SettingsScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    Text(
-                                        "Original Compose Multiplatform desktop port foundation: QuantumKish16 (Kotatsu Desktop Contributors).",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
                                 }
                             }
                             OutlinedButton(
@@ -3311,7 +3339,7 @@ fun SettingsScreen(
                             ) {
                                 Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("https://github.com/Kotatsu-Redo/Kotatsu-Redo")
+                                Text("Kotatsu-Redo")
                             }
                         }
                     }
@@ -3321,7 +3349,7 @@ fun SettingsScreen(
                         Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text("Desktop Fork", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text(
-                                "An independent community desktop fork with additional Windows desktop features and modifications.",
+                                "An independent community desktop fork with MultiPlatForm Availability.",
                                 style = MaterialTheme.typography.bodyMedium
                             )
                             Text("GitHub Profile & Repository", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
@@ -3343,6 +3371,22 @@ fun SettingsScreen(
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text("GitHub Profile (github.com/QuantumKish16)")
                                 }
+                                Button(
+                                    onClick = { openUrlCrossPlatform("https://github.com/sponsors/QuantumKish16") },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Favorite,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Support")
+                                }
+
                                 OutlinedButton(
                                     onClick = { openUrlCrossPlatform("https://www.gnu.org/licenses/gpl-3.0.html") }
                                 ) {
