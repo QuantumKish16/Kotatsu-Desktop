@@ -20,7 +20,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
 
       - name: Build Minified Windows MSI, Portable & JAR
-        run: ./gradlew :desktopApp:packageReleaseMsi :desktopApp:createReleaseDistributable :desktopApp:packageReleaseUberJarForCurrentOS
+        run: ./gradlew :desktopApp:packageReleaseMsi :desktopApp:createReleaseDistributable :desktopApp:packageReleaseUberJarForCurrentOS --no-configuration-cache -Dorg.gradle.jvmargs="-Xmx4g"
+
+      - name: Print Windows ProGuard Logs on Failure
+        if: failure()
+        shell: pwsh
+        run: |
+          Get-Content desktopApp/build/compose/logs/proguardReleaseJars/*-err.txt -ErrorAction SilentlyContinue
+          Get-Content desktopApp/build/compose/logs/proguardReleaseJars/*-out.txt -ErrorAction SilentlyContinue
 
       - name: Zip Portable Windows Build
         shell: pwsh
@@ -29,10 +36,12 @@ jobs:
       - name: Upload Windows Artifacts
         uses: softprops/action-gh-release@v2
         with:
+          draft: true
           files: |
             desktopApp/build/compose/binaries/main-release/msi/*.msi
             KotatsuDesktop-Windows-Portable.zip
             desktopApp/build/compose/jars/*-release.jar
+  
 
   build-linux:
     runs-on: ubuntu-latest
@@ -62,7 +71,21 @@ jobs:
       
 
       - name: Build Minified Linux DEB, RPM, Distributable & JAR
-        run: ./gradlew :desktopApp:packageReleaseDeb :desktopApp:packageReleaseRpm :desktopApp:createReleaseDistributable :desktopApp:packageReleaseUberJarForCurrentOS
+          run: ./gradlew :desktopApp:packageReleaseDeb :desktopApp:packageReleaseRpm :desktopApp:createReleaseDistributable :desktopApp:packageReleaseUberJarForCurrentOS --no-configuration-cache
+
+            - name: Print Linux ProGuard Logs on Failure
+              if: failure()
+              run: |
+                cat desktopApp/build/compose/logs/proguardReleaseJars/*-err.txt || true
+                cat desktopApp/build/compose/logs/proguardReleaseJars/*-out.txt || true
+
+      - name: Print Linux ProGuard Logs on Failure
+        if: failure()
+        run: |
+          echo "=== PROGUARD ERR ==="
+          cat desktopApp/build/compose/logs/proguardReleaseJars/*-err.txt || true
+          echo "=== PROGUARD OUT ==="
+          cat desktopApp/build/compose/logs/proguardReleaseJars/*-out.txt || true
 
       - name: Build Flatpak Bundle
         run: |
@@ -72,8 +95,10 @@ jobs:
       - name: Upload Linux Artifacts
         uses: softprops/action-gh-release@v2
         with:
+          draft: true
           files: |
             desktopApp/build/compose/binaries/main-release/deb/*.deb
             desktopApp/build/compose/binaries/main-release/rpm/*.rpm
             KotatsuDesktop-Linux-x86_64.flatpak
             desktopApp/build/compose/jars/*-release.jar
+      

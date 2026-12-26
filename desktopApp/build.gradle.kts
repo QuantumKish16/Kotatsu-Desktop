@@ -36,13 +36,18 @@ dependencies {
 configurations.matching { it.name.endsWith("RuntimeClasspath", ignoreCase = true) }.all {
     exclude(group = "com.microsoft.onnxruntime", module = "onnxruntime")
 }
+
 configurations.all {
     resolutionStrategy.eachDependency {
         if (requested.group == "org.jetbrains.kotlin" && requested.name.startsWith("kotlin-stdlib")) {
             useVersion("2.4.21")
         }
+        if (requested.group == "org.jetbrains.kotlin" && requested.name == "kotlin-metadata-jvm") {
+            useVersion("2.5.0")
+        }
     }
 }
+
 tasks.withType<Jar> {
     manifest {
         attributes["SplashScreen-Image"] = "splash.png"
@@ -102,74 +107,80 @@ compose.desktop {
     }
 }
 
-val proguardKotlinMetadata = configurations.create("proguardKotlinMetadata")
+
+val proguardKotlinMetadata by configurations.creating
 
 dependencies {
     proguardKotlinMetadata("org.jetbrains.kotlin:kotlin-metadata-jvm:2.5.0")
+    proguardKotlinMetadata("org.jetbrains.kotlin:kotlin-stdlib:2.4.21")
 }
 
-tasks.matching { it.name.startsWith("proguard") && it.name.endsWith("Jars") }.configureEach {
-    val method = this.javaClass.methods.firstOrNull {
-        it.name == "getProguardFiles" || it.name == "getProguardClasspath"
-    }
-    val fileCollection = method?.invoke(this) as? ConfigurableFileCollection
-    if (fileCollection != null) {
-        val currentFiles = fileCollection.files.toList()
-        val filtered = currentFiles.filter { file ->
-            !file.name.startsWith("kotlin-metadata-jvm-")
+afterEvaluate {
+    tasks.matching { it.name.startsWith("proguard") && it.name.endsWith("Jars") }.configureEach {
+        notCompatibleWithConfigurationCache("Post-processes ProGuard output JARs")
+
+        val method = this.javaClass.methods.firstOrNull {
+            it.name == "getProguardFiles" || it.name == "getProguardClasspath"
         }
-        fileCollection.setFrom(filtered + proguardKotlinMetadata.files)
-    }
-
-    val appJarFile = tasks.named<Jar>("jar").flatMap { it.archiveFile }
-    val sharedJarFile = project(":shared").tasks.matching { it.name == "jvmJar" || it.name == "jar" }
-        .filterIsInstance<Jar>()
-        .first()
-        .archiveFile
-
-    doLast {
-        val originalEntries = mutableMapOf<String, ByteArray>()
-        listOf(appJarFile.get().asFile, sharedJarFile.get().asFile)
-            .filter { it.exists() }
-            .forEach { jarFile ->
-                ZipFile(jarFile).use { zip ->
-                    val entries = zip.entries()
-                    while (entries.hasMoreElements()) {
-                        val entry = entries.nextElement()
-                        if (!entry.isDirectory && entry.name.startsWith("com/kishore/kotatsu/")) {
-                            originalEntries[entry.name] = zip.getInputStream(entry).readBytes()
-                        }
-                    }
-                }
+        val fileCollection = method?.invoke(this) as? ConfigurableFileCollection
+        if (fileCollection != null) {
+            val filtered = fileCollection.files.filter { file ->
+                !file.name.startsWith("kotlin-metadata-jvm-") &&
+                        !file.name.startsWith("kotlin-stdlib-")
             }
+            fileCollection.setFrom(proguardKotlinMetadata.files + filtered)
+        }
 
-        outputs.files.asFileTree.matching { include("**/*.jar") }.files.forEach { outJar ->
-            val hasAppClasses = ZipFile(outJar).use { zip ->
-                zip.getEntry("com/kishore/kotatsu/MainKt.class") != null
-            }
-            if (hasAppClasses) {
-                val tempJar = File(outJar.parentFile, "${outJar.name}.tmp")
-                ZipFile(outJar).use { inZip ->
-                    ZipOutputStream(tempJar.outputStream()).use { zos ->
-                        val entries = inZip.entries()
+        val appJarFile = tasks.named<Jar>("jar").flatMap { it.archiveFile }
+        val sharedJarFile = project(":shared").tasks.matching { it.name == "jvmJar" || it.name == "jar" }
+            .filterIsInstance<Jar>()
+            .first()
+            .archiveFile
+
+        doLast {
+            val originalEntries = mutableMapOf<String, ByteArray>()
+            listOf(appJarFile.get().asFile, sharedJarFile.get().asFile)
+                .filter { it.exists() }
+                .forEach { jarFile ->
+                    ZipFile(jarFile).use { zip ->
+                        val entries = zip.entries()
                         while (entries.hasMoreElements()) {
                             val entry = entries.nextElement()
-                            if (entry.name in originalEntries) continue
-                            zos.putNextEntry(ZipEntry(entry.name))
-                            if (!entry.isDirectory) {
-                                inZip.getInputStream(entry).copyTo(zos)
+                            if (!entry.isDirectory && entry.name.startsWith("com/kishore/kotatsu/")) {
+                                originalEntries[entry.name] = zip.getInputStream(entry).readBytes()
                             }
-                            zos.closeEntry()
-                        }
-                        for ((name, bytes) in originalEntries) {
-                            zos.putNextEntry(ZipEntry(name))
-                            zos.write(bytes)
-                            zos.closeEntry()
                         }
                     }
                 }
-                outJar.delete()
-                tempJar.renameTo(outJar)
+
+            outputs.files.asFileTree.matching { include("**/*.jar") }.files.forEach { outJar ->
+                val hasAppClasses = ZipFile(outJar).use { zip ->
+                    zip.getEntry("com/kishore/kotatsu/MainKt.class") != null
+                }
+                if (hasAppClasses) {
+                    val tempJar = File(outJar.parentFile, "${outJar.name}.tmp")
+                    ZipFile(outJar).use { inZip ->
+                        ZipOutputStream(tempJar.outputStream()).use { zos ->
+                            val entries = inZip.entries()
+                            while (entries.hasMoreElements()) {
+                                val entry = entries.nextElement()
+                                if (entry.name in originalEntries) continue
+                                zos.putNextEntry(ZipEntry(entry.name))
+                                if (!entry.isDirectory) {
+                                    inZip.getInputStream(entry).copyTo(zos)
+                                }
+                                zos.closeEntry()
+                            }
+                            for ((name, bytes) in originalEntries) {
+                                zos.putNextEntry(ZipEntry(name))
+                                zos.write(bytes)
+                                zos.closeEntry()
+                            }
+                        }
+                    }
+                    outJar.delete()
+                    tempJar.renameTo(outJar)
+                }
             }
         }
     }
