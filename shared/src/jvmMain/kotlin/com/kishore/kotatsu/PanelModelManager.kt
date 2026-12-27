@@ -2,8 +2,6 @@ package com.kishore.kotatsu
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -12,10 +10,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 
 /** Tiny stderr logger shared by the panel-detection files. */
 internal fun panelLog(message: String) {
@@ -106,7 +103,7 @@ class PanelModelManager(appDataDir: File) {
     private fun fileFor(variant: PanelModelVariant) = File(modelsDir, variant.fileName)
 
     init {
-        // Remove leftovers from interrupted downloads.
+        // Remove leftovers from older versions. ".part" files are kept so downloads can resume.
         modelsDir.listFiles { f -> f.name.endsWith(".tmp") }?.forEach { it.delete() }
     }
 
@@ -156,12 +153,10 @@ class PanelModelManager(appDataDir: File) {
         }
 
         val targetFile = fileFor(variant)
-        val tempFile = File(modelsDir, "${variant.fileName}.tmp")
-        var connection: HttpURLConnection? = null
+        val tempFile = File(modelsDir, "${variant.fileName}.part")
 
         try {
             updateStatus(variant, ModelDownloadStatus.Downloading(0f))
-            if (tempFile.exists()) tempFile.delete()
 
             // 1. Ensure the ONNX Runtime engine JAR is downloaded on demand first (0%..30% of progress)
             val needsRuntime = !OnnxRuntimeLoader.isInstalled()
@@ -174,54 +169,36 @@ class PanelModelManager(appDataDir: File) {
             val progressOffset = if (needsRuntime) 0.30f else 0f
             val progressScale = 1f - progressOffset
 
-            // 2. Download the .onnx model weights
-            connection = (URI(variant.downloadUrl).toURL().openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true
-                connectTimeout = 15_000
-                readTimeout = 60_000
-                setRequestProperty("User-Agent", "KotatsuDesktop/0.2")
-            }
-
-            val code = connection.responseCode
-            if (code !in 200..299) throw IOException("Server returned HTTP $code")
-
-            val expected = connection.contentLengthLong
-            var downloaded = 0L
+            // 2. Download the .onnx model weights (resumes and retries)
             var lastPercent = -1
-
-            connection.inputStream.use { input ->
-                tempFile.outputStream().buffered(64 * 1024).use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read == -1) break
-                        currentCoroutineContext().ensureActive()
-                        output.write(buffer, 0, read)
-                        downloaded += read
-                        if (expected > 0) {
-                            val percent = (downloaded * 100 / expected).toInt()
-                            if (percent != lastPercent) {
-                                lastPercent = percent
-                                val modelFrac = (downloaded.toFloat() / expected).coerceIn(0f, 1f)
-                                updateStatus(
-                                    variant,
-                                    ModelDownloadStatus.Downloading(progressOffset + modelFrac * progressScale)
-                                )
-                            }
-                        }
+            downloadResumable(variant.downloadUrl, tempFile) { done, total ->
+                if (total > 0) {
+                    val percent = (done * 100 / total).toInt()
+                    if (percent != lastPercent) {
+                        lastPercent = percent
+                        val fraction = (done.toFloat() / total).coerceIn(0f, 1f)
+                        updateStatus(variant, ModelDownloadStatus.Downloading(progressOffset + fraction * progressScale))
                     }
                 }
             }
 
-            if (expected > 0 && downloaded != expected) {
-                throw IOException("Incomplete download ($downloaded of $expected bytes)")
+            if (tempFile.length() < MIN_VALID_BYTES) {
+                tempFile.delete()
+                throw IOException("Downloaded file is too small to be a model")
             }
-            if (downloaded < MIN_VALID_BYTES) {
-                throw IOException("Downloaded file is too small to be a model ($downloaded bytes)")
+            val expectedSha = huggingFaceSha256(variant.downloadUrl)
+            if (expectedSha != null && !sha256Of(tempFile).equals(expectedSha, ignoreCase = true)) {
+                tempFile.delete()
+                throw IOException("Checksum mismatch, please download again")
             }
 
             // 3. Validate model via the isolated ONNX engine before declaring it installed
-            engine.inspectAndValidateModel(tempFile, variant.inputSize)
+            try {
+                engine.inspectAndValidateModel(tempFile, variant.inputSize)
+            } catch (e: Exception) {
+                tempFile.delete()
+                throw e
+            }
 
             mutex.withLock {
                 // Close active native session so Windows releases file locks before replacing
@@ -237,15 +214,12 @@ class PanelModelManager(appDataDir: File) {
             }
             updateStatus(variant, ModelDownloadStatus.Installed(targetFile.length() / (1024f * 1024f)))
         } catch (e: CancellationException) {
-            tempFile.delete()
             updateStatus(variant, diskStatus(variant))
             throw e
         } catch (e: Exception) {
-            tempFile.delete()
             panelLog("Download of ${variant.id} failed: $e")
             updateStatus(variant, ModelDownloadStatus.Error(e.message ?: "Download failed"))
         } finally {
-            connection?.disconnect()
             synchronized(downloading) { downloading.remove(variant) }
         }
     }
@@ -255,7 +229,7 @@ class PanelModelManager(appDataDir: File) {
             if (OnnxRuntimeLoader.isInstalled()) {
                 OnnxRuntimeLoader.getOrInstallEngine().getOrNull()?.closeSession()
             }
-            File(modelsDir, "${variant.fileName}.tmp").delete()
+            File(modelsDir, "${variant.fileName}.part").delete()
             fileFor(variant).delete()
             updateStatus(variant, ModelDownloadStatus.NotInstalled)
         }
@@ -268,6 +242,19 @@ class PanelModelManager(appDataDir: File) {
                 OnnxRuntimeLoader.getOrInstallEngine().getOrNull()?.closeSession()
             }
         }
+    }
+
+    private fun sha256Of(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read == -1) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     private fun updateStatus(variant: PanelModelVariant, status: ModelDownloadStatus) {

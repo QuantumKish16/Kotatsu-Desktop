@@ -4,23 +4,15 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import okhttp3.OkHttpClient
-import okhttp3.Request
+import com.kishore.kotatsu.downloadResumable
 import java.io.File
-import java.io.RandomAccessFile
 import java.security.MessageDigest
-import java.util.concurrent.TimeUnit
 
 class ColorizationModelManager(
     appRootDir: File = File(System.getProperty("user.home"), ".kotatsu-desktop")
 ) {
     private val modelsDir = File(appRootDir, "colorization_models").apply { mkdirs() }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .build()
 
     val availableModels: List<ColorizationModelSpec> = listOf(
         ColorizationModelSpec(
@@ -339,58 +331,22 @@ class ColorizationModelManager(
             return
         }
         pausedIds.remove(modelId)
-        activeJobs[modelId]?.cancel()
+        val previous = activeJobs[modelId]
+        previous?.cancel()
 
         activeJobs[modelId] = scope.launch {
+            // Wait for the old job to release the .part file before writing to it.
+            previous?.join()
             val part = partFile(spec)
             val finalFile = modelFile(spec)
             try {
-                var existingBytes = if (part.exists()) part.length() else 0L
-                val reqBuilder = Request.Builder().url(spec.downloadUrl)
-                if (existingBytes > 0L) {
-                    reqBuilder.header("Range", "bytes=$existingBytes-")
-                }
-
-                client.newCall(reqBuilder.build()).execute().use { resp ->
-                    if (resp.code == 416) {
-                        part.delete()
-                        existingBytes = 0L
-                    } else if (!resp.isSuccessful && resp.code != 206) {
-                        error("HTTP ${resp.code}")
-                    }
-
-                    val body = resp.body
-                    val isAppend = resp.code == 206 && existingBytes > 0L
-                    val totalBytes = if (isAppend) {
-                        existingBytes + body.contentLength().coerceAtLeast(0L)
-                    } else {
-                        body.contentLength().takeIf { it > 0L } ?: spec.expectedSizeBytes
-                    }
-
-                    if (!isAppend) {
-                        existingBytes = 0L
-                        if (part.exists()) part.delete()
-                    }
-
-                    RandomAccessFile(part, "rw").use { raf ->
-                        raf.seek(existingBytes)
-                        body.byteStream().use { input ->
-                            val buf = ByteArray(16 * 1024)
-                            var downloaded = existingBytes
-                            while (true) {
-                                if (modelId in pausedIds) {
-                                    _states.value = _states.value + (modelId to ModelDownloadState.Paused(downloaded, totalBytes))
-                                    return@launch
-                                }
-                                ensureActive()
-                                val read = input.read(buf)
-                                if (read == -1) break
-                                raf.write(buf, 0, read)
-                                downloaded += read
-                                _states.value = _states.value + (modelId to ModelDownloadState.Downloading(downloaded, totalBytes))
-                            }
-                        }
-                    }
+                downloadResumable(
+                    url = spec.downloadUrl,
+                    part = part,
+                    expectedSize = spec.expectedSizeBytes,
+                    shouldStop = { modelId in pausedIds }
+                ) { done, total ->
+                    _states.value = _states.value + (modelId to ModelDownloadState.Downloading(done, total))
                 }
 
                 _states.value = _states.value + (modelId to ModelDownloadState.Verifying)
@@ -410,7 +366,7 @@ class ColorizationModelManager(
             } catch (e: Exception) {
                 _states.value = _states.value + (modelId to ModelDownloadState.Error(e.message ?: "Download failed"))
             } finally {
-                activeJobs.remove(modelId)
+                if (activeJobs[modelId] === coroutineContext[Job]) activeJobs.remove(modelId)
             }
         }
     }
@@ -428,9 +384,12 @@ class ColorizationModelManager(
 
     fun cancelDownload(modelId: String) {
         pausedIds.add(modelId)
-        activeJobs[modelId]?.cancel()
+        val job = activeJobs[modelId]
+        job?.cancel()
         val spec = getSpec(modelId)
         partFile(spec).delete()
+        // Windows cannot delete an open file, so try again once the job has closed it.
+        job?.invokeOnCompletion { partFile(spec).delete() }
         _states.value = _states.value + (modelId to if (isModelReady(modelId)) ModelDownloadState.Ready else ModelDownloadState.NotDownloaded)
     }
 
