@@ -619,7 +619,8 @@ fun MangaDetailsScreen(
                                 branchMenuExpanded = false
                                 val existingPrefs = userStore.getPerMangaReaderSettings(detailedManga.id)
                                     ?: PerMangaReaderSettings(
-                                        readerModeName = appSettings.defaultReaderModeName,
+                                        readerModeName = detectReaderModeName(detailedManga, source)
+                                            ?: appSettings.defaultReaderModeName,
                                         isRightToLeft = appSettings.defaultRtl,
                                         webtoonWidthPercent = appSettings.webtoonWidthPercent
                                     )
@@ -645,7 +646,8 @@ fun MangaDetailsScreen(
                                     branchMenuExpanded = false
                                     val existingPrefs = userStore.getPerMangaReaderSettings(detailedManga.id)
                                         ?: PerMangaReaderSettings(
-                                            readerModeName = appSettings.defaultReaderModeName,
+                                            readerModeName = detectReaderModeName(detailedManga, source)
+                                            ?: appSettings.defaultReaderModeName,
                                             isRightToLeft = appSettings.defaultRtl,
                                             webtoonWidthPercent = appSettings.webtoonWidthPercent
                                         )

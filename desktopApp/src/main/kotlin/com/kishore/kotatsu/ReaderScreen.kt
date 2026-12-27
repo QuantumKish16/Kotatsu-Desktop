@@ -182,7 +182,9 @@ fun MangaReaderScreen(
     var isLoading by remember(currentChapter.id) { mutableStateOf(true) }
     var errorMessage by remember(currentChapter.id) { mutableStateOf<String?>(null) }
     var readerMode by remember(manga.id) {
-        val modeName = savedMangaReaderPrefs?.readerModeName ?: appSettings.defaultReaderModeName
+        val modeName = savedMangaReaderPrefs?.readerModeName
+            ?: detectReaderModeName(manga, source)
+            ?: appSettings.defaultReaderModeName
         mutableStateOf(runCatching { ReaderMode.valueOf(modeName) }.getOrDefault(ReaderMode.SINGLE))
     }
     var isRightToLeft by remember(manga.id) {

@@ -314,7 +314,7 @@ fun MangaPageImage(
                             contentDescription = "Manga Page Slice",
                             contentScale = ContentScale.FillWidth,
                             colorFilter = colorFilter,
-                            filterQuality = FilterQuality.High,
+                            filterQuality = FilterQuality.Low,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }

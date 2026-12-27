@@ -290,6 +290,9 @@ fun Modifier.smoothScroll(
         val scope = rememberCoroutineScope()
         val animatedOffset = remember { androidx.compose.animation.core.Animatable(0f) }
 
+        // Where the current animation is heading, so fast wheel notches add up.
+        val pending = remember { floatArrayOf(0f) }
+
         LaunchedEffect(state.isScrollInProgress) {
             if (!state.isScrollInProgress && animatedOffset.isRunning) {
                 animatedOffset.stop()
@@ -303,9 +306,16 @@ fun Modifier.smoothScroll(
             val deltaY = event.changes.firstOrNull()?.scrollDelta?.y ?: 0f
             if (deltaY != 0f) {
                 event.changes.forEach { it.consume() }
+                val step = deltaY * stepPx
+                val base = if (animatedOffset.isRunning && pending[0] - animatedOffset.value > 0f == step > 0f) {
+                    pending[0]
+                } else {
+                    animatedOffset.value
+                }
+                val targetValue = base + step
+                pending[0] = targetValue
                 scope.launch {
                     val startValue = animatedOffset.value
-                    val targetValue = startValue + (deltaY * stepPx)
                     var lastApplied = startValue
 
                     animatedOffset.animateTo(

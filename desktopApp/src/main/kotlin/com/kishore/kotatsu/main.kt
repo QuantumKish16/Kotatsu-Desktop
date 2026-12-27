@@ -179,10 +179,12 @@ fun main(args: Array<String>) {
 
                     else -> loadedSettings
                 }
-                if (normalizedSettings != loadedSettings) {
-                    loadedStore.updateSettings(normalizedSettings)
+                // The sidebar always starts folded, whatever it was last session.
+                val startupSettings = normalizedSettings.copy(sidebarCollapsed = true)
+                if (startupSettings != loadedSettings) {
+                    loadedStore.updateSettings(startupSettings)
                 }
-                appSettings = normalizedSettings
+                appSettings = startupSettings
                 // Restore saved window geometry
                 val w = normalizedSettings.windowWidth.coerceIn(800, 3840)
                 val h = normalizedSettings.windowHeight.coerceIn(600, 2160)
