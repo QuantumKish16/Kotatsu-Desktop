@@ -106,13 +106,13 @@ class SharedLogicDesktopTest {
         val tempDir = Files.createTempDirectory("kotatsu_test_settings").toFile()
         try {
             val store = UserDataStore(appDir = tempDir)
-            store.updateSettings(store.getSettings().copy(maxConcurrentDownloads = 5, sidebarCollapsed = true))
+            store.updateSettings(store.getSettings().copy(maxConcurrentDownloads = 5, sidebarCollapsed = false))
             assertEquals(5, store.getSettings().maxConcurrentDownloads)
-            assertTrue(store.getSettings().sidebarCollapsed)
+            assertFalse(store.getSettings().sidebarCollapsed)
 
             val reset = store.resetSettingsToDefaults()
             assertEquals(2, reset.maxConcurrentDownloads)
-            assertFalse(reset.sidebarCollapsed)
+            assertTrue(reset.sidebarCollapsed)
 
             store.recordDownloadHistory(
                 DownloadHistoryEntry(

@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import com.kishore.kotatsu.downloadResumable
 import java.io.File
 import java.security.MessageDigest
+import kotlinx.coroutines.flow.update
 
 class ColorizationModelManager(
     appRootDir: File = File(System.getProperty("user.home"), ".kotatsu-desktop")
@@ -344,9 +345,12 @@ class ColorizationModelManager(
                     url = spec.downloadUrl,
                     part = part,
                     expectedSize = spec.expectedSizeBytes,
-                    shouldStop = { modelId in pausedIds }
-                ) { done, total ->
-                    _states.value = _states.value + (modelId to ModelDownloadState.Downloading(done, total))
+                    shouldStop = { modelId in pausedIds })
+                { done, total ->
+                    _states.update {
+                        if (modelId in pausedIds) it
+                        else it + (modelId to ModelDownloadState.Downloading(done, total))
+                    }
                 }
 
                 _states.value = _states.value + (modelId to ModelDownloadState.Verifying)
