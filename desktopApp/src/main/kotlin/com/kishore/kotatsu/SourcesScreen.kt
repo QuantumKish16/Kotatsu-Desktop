@@ -131,8 +131,10 @@ internal fun SourcesScreen(
 
         Spacer(Modifier.height(12.dp))
 
+        val listState = androidx.compose.foundation.lazy.rememberLazyListState()
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            state = listState,
+            modifier = Modifier.fillMaxSize().smoothScroll(listState, appSettings),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(filteredSources, key = { it.name }) { source ->

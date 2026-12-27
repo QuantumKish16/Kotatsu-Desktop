@@ -236,7 +236,12 @@ internal fun TrackersScreen(
                 )
             }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.smoothScroll(listState, appSettings),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 items(trackedEntries, key = { it.first.id }) { (manga, hist, bindings) ->
                     Surface(
                         modifier = Modifier

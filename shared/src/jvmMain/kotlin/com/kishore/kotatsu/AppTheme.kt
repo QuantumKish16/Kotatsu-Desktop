@@ -292,7 +292,7 @@ fun ChristmasSnowOverlay(modifier: Modifier = Modifier) {
     LaunchedEffect(Unit) {
         var lastNanos = withFrameNanos { it }
         while (true) {
-            kotlinx.coroutines.delay(16L) // Cap at ~60 FPS so high-refresh displays don't starve input events
+            kotlinx.coroutines.delay(33L) // About 30 FPS: enough for slow snow, much lighter on the CPU
             val nowNanos = withFrameNanos { it }
             val dt = ((nowNanos - lastNanos) / 1_000_000_000f).coerceIn(0f, 0.05f)
             lastNanos = nowNanos

@@ -140,13 +140,6 @@ fun KotatsuApp(
     onReadingStateChanged: (Boolean) -> Unit = {},
 ) {
 
-    var selectedTab by remember {
-        mutableStateOf(
-            runCatching { AppTab.valueOf(appSettings.startScreen) }
-                .getOrDefault(AppTab.HOME)
-        )
-    }
-
     LaunchedEffect(
         appSettings.proxyEnabled,
         appSettings.proxyType,
@@ -183,7 +176,7 @@ fun KotatsuApp(
 
     var activeTab by remember {
         mutableStateOf(
-            runCatching { AppTab.valueOf(appSettings.lastActiveTab) }.getOrDefault(AppTab.HOME)
+            runCatching { AppTab.valueOf(appSettings.startScreen) }.getOrDefault(AppTab.HOME)
         )
     }
     LaunchedEffect(activeTab) {
@@ -1054,6 +1047,7 @@ fun KotatsuApp(
                         )
 
                         AppTab.BOOKMARKS -> BookmarksScreen(
+                            appSettings = appSettings,
                             bookmarks = bookmarksList,
                             onOpenBookmark = { bm -> openBookmarkInReader(bm) },
                             onDeleteBookmark = { id ->

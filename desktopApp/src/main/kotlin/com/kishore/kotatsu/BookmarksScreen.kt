@@ -27,7 +27,8 @@ import java.time.format.DateTimeFormatter
 internal fun BookmarksScreen(
     bookmarks: List<PageBookmark>,
     onOpenBookmark: (PageBookmark) -> Unit,
-    onDeleteBookmark: (String) -> Unit
+    onDeleteBookmark: (String) -> Unit,
+    appSettings: AppSettings
 ) {
     var query by remember { mutableStateOf("") }
     val filtered = remember(bookmarks, query) {
@@ -90,7 +91,12 @@ internal fun BookmarksScreen(
                 }
             }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.smoothScroll(listState, appSettings),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 items(filtered, key = { it.id }) { bm ->
                     Surface(
                         modifier = Modifier

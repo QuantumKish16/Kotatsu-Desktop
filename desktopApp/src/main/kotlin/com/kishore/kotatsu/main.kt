@@ -136,17 +136,20 @@ fun main(args: Array<String>) {
         var awtWindowRef by remember { mutableStateOf<java.awt.Window?>(null) }
 
         fun restoreMainWindow() {
-            windowState.isMinimized = false
-            isWindowVisible = true
+            // Also called from the single-instance thread, so hop to the UI thread first.
             java.awt.EventQueue.invokeLater {
+                windowState.isMinimized = false
+                isWindowVisible = true
                 val win = awtWindowRef ?: return@invokeLater
-                if (win.isDisplayable) {
-                    if (win is java.awt.Frame && (win.extendedState and java.awt.Frame.ICONIFIED != 0)) {
-                        win.extendedState = java.awt.Frame.NORMAL
-                    }
-                    win.toFront()
-                    win.requestFocus()
+                win.isVisible = true
+                if (win is java.awt.Frame) {
+                    win.extendedState = win.extendedState and java.awt.Frame.ICONIFIED.inv()
                 }
+                // Windows often ignores toFront() from a background app; this forces it.
+                win.isAlwaysOnTop = true
+                win.toFront()
+                win.requestFocus()
+                win.isAlwaysOnTop = false
             }
         }
 
@@ -729,7 +732,9 @@ fun main(args: Array<String>) {
 
                     }
                     AnimatedVisibility(
-                        visible = appSettings.christmasSnowEnabled && !isReadingChapter,
+                        visible = appSettings.christmasSnowEnabled && !isReadingChapter &&
+                            isWindowVisible && !windowState.isMinimized &&
+                            androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused,
                         enter = fadeIn(animationSpec = androidx.compose.animation.core.tween(durationMillis = 500)),
                         exit = fadeOut(animationSpec = androidx.compose.animation.core.tween(durationMillis = 450))
                     ) {
