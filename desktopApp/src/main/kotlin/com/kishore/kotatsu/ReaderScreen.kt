@@ -578,6 +578,42 @@ fun MangaReaderScreen(
         }
     }
 
+    // Page lists fetched ahead of time, so moving to the next chapter doesn't wait on the source.
+    val preloadedChapters = remember(manga.id, source) { mutableMapOf<Long, List<MangaPage>>() }
+    val isNearChapterEnd = pages.isNotEmpty() && activeAnchorIndex >= pages.lastIndex - 3
+    LaunchedEffect(currentChapter.id, isNearChapterEnd) {
+        if (!isNearChapterEnd || appSettings.preloadPagesCount == 0) return@LaunchedEffect
+        val next = effectiveChapters.getOrNull(nextChapterIndex) ?: return@LaunchedEffect
+        if (next.id in preloadedChapters) return@LaunchedEffect
+        try {
+            // Downloaded chapters load from disk and need no preloading.
+            if (!downloadManager.getLocalChapterPages(manga.id, next.id, source).isNullOrEmpty()) return@LaunchedEffect
+            val nextPages = withTimeoutOrNull(15_000L.milliseconds) {
+                service.getChapterPages(source, next)
+            }
+            if (nextPages.isNullOrEmpty()) return@LaunchedEffect
+            preloadedChapters[next.id] = nextPages
+
+            val imageLoader = SingletonImageLoader.get(platformContext)
+            val referer = runCatching { service.getSourceBaseUrl(source) }.getOrDefault(manga.publicUrl)
+            val size = if (appSettings.dataSaverEnabled) Size(1080, 1920) else Size.ORIGINAL
+            nextPages.take(if (appSettings.dataSaverEnabled) 1 else 3).forEach { page ->
+                val url = service.applyImageProxy(service.resolvePageImageUrl(source, page), appSettings)
+                imageLoader.execute(
+                    ImageRequest.Builder(platformContext)
+                        .data(url)
+                        .size(size)
+                        .httpHeaders(NetworkHeaders.Builder().set("Referer", referer).build())
+                        .build()
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Preloading is optional: the normal load reports any real error.
+        }
+    }
+
     var chapterReloadTick by remember(currentChapter.id) { mutableStateOf(0) }
     LaunchedEffect(currentChapter.id, chapterReloadTick) {
         isLoading = true
@@ -586,10 +622,11 @@ fun MangaReaderScreen(
         showControls = true
         try {
             val localPages = downloadManager.getLocalChapterPages(manga.id, currentChapter.id, source)
+            val preloaded = preloadedChapters.remove(currentChapter.id)
             pages = if (!localPages.isNullOrEmpty()) {
                 localPages
             } else {
-                withTimeoutOrNull(15_000L.milliseconds) {
+                preloaded ?: withTimeoutOrNull(15_000L.milliseconds) {
                     service.getChapterPages(source, currentChapter)
                 } ?: throw IllegalStateException("Timed out loading chapter pages from ${source.title}")
             }
