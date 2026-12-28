@@ -222,7 +222,8 @@ fun MangaPageImage(
 ) {
     var resolvedUrl by remember(page) { mutableStateOf<String?>(null) }
     var resolveError by remember(page) { mutableStateOf<String?>(null) }
-    LaunchedEffect(page) {
+    var resolveAttempt by remember(page) { mutableStateOf(0) }
+    LaunchedEffect(page, resolveAttempt) {
         resolvedUrl = null
         resolveError = null
         if (page.url.startsWith("file:", ignoreCase = true)) {
@@ -245,7 +246,16 @@ fun MangaPageImage(
     when {
         resolveError != null -> {
             Box(modifier = modifier.height(200.dp), contentAlignment = Alignment.Center) {
-                Text("Page error: $resolveError", color = MaterialTheme.colorScheme.error)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Page error: $resolveError", color = MaterialTheme.colorScheme.error)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(onClick = {
+                        resolveError = null
+                        resolveAttempt++
+                    }) {
+                        Text("Retry Page", color = Color.White)
+                    }
+                }
             }
         }
 

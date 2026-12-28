@@ -578,7 +578,8 @@ fun MangaReaderScreen(
         }
     }
 
-    LaunchedEffect(currentChapter.id) {
+    var chapterReloadTick by remember(currentChapter.id) { mutableStateOf(0) }
+    LaunchedEffect(currentChapter.id, chapterReloadTick) {
         isLoading = true
         errorMessage = null
         pages = emptyList()
@@ -890,8 +891,16 @@ fun MangaReaderScreen(
         val loadError = errorMessage
         when {
             isLoading -> CircularProgressIndicator()
-            loadError != null -> Text(loadError, color = MaterialTheme.colorScheme.error)
-            pages.isEmpty() -> Text("No pages found for this chapter.", color = Color.White)
+            loadError != null || pages.isEmpty() -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = loadError ?: "No pages found for this chapter.",
+                    color = if (loadError != null) MaterialTheme.colorScheme.error else Color.White
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(onClick = { chapterReloadTick++ }) {
+                    Text("Retry", color = Color.White)
+                }
+            }
             readerMode == ReaderMode.WEBTOON -> {
                 Box(modifier = Modifier.fillMaxSize()) {
                     LazyColumn(
