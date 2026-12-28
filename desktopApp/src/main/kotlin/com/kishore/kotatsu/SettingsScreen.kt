@@ -191,7 +191,7 @@ private fun PreferenceSwitchRow(
                 color = MaterialTheme.colorScheme.secondary
             )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        OvershootSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
@@ -984,7 +984,7 @@ fun SettingsScreen(
                                     Text("Right-to-left (RTL) direction", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                                     Text("Recommended for Japanese manga in two-page spread", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary)
                                 }
-                                Switch(checked = appSettings.defaultRtl, onCheckedChange = { onSettingsChanged(appSettings.copy(defaultRtl = it)) })
+                                OvershootSwitch(checked = appSettings.defaultRtl, onCheckedChange = { onSettingsChanged(appSettings.copy(defaultRtl = it)) })
                             }
 
                             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
@@ -1079,7 +1079,7 @@ fun SettingsScreen(
                                     Text("Corner page counter", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                                     Text("Show subtle page & panel indicator when HUD is hidden", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary)
                                 }
-                                Switch(
+                                OvershootSwitch(
                                     checked = appSettings.showCornerPageCounter,
                                     onCheckedChange = { onSettingsChanged(appSettings.copy(showCornerPageCounter = it)) }
                                 )
@@ -2204,7 +2204,7 @@ fun SettingsScreen(
                                                     color = MaterialTheme.colorScheme.secondary
                                                 )
                                             }
-                                            Switch(
+                                            OvershootSwitch(
                                                 checked = isEnabled,
                                                 onCheckedChange = { checked ->
                                                     val updatedDisabled = if (checked) {
@@ -3250,7 +3250,7 @@ fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text("Check for App Updates on Startup", style = MaterialTheme.typography.bodyLarge)
-                                Switch(
+                                OvershootSwitch(
                                     checked = appSettings.checkAppUpdatesOnStartup,
                                     onCheckedChange = { onSettingsChanged(appSettings.copy(checkAppUpdatesOnStartup = it)) }
                                 )

@@ -330,7 +330,7 @@ internal fun ReaderOptionsSheetDialog(
                         Icon(Icons.Rounded.SlowMotionVideo, contentDescription = null)
                         Text("Automatic scroll (Webtoon)", style = MaterialTheme.typography.bodyLarge)
                     }
-                    Switch(checked = autoScrollEnabled, onCheckedChange = { onToggleAutoScroll() })
+                    OvershootSwitch(checked = autoScrollEnabled, onCheckedChange = { onToggleAutoScroll() })
                 }
 
                 if (readerMode == ReaderMode.WEBTOON) {
@@ -462,7 +462,7 @@ internal fun ColorCorrectionDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Invert colors", style = MaterialTheme.typography.bodyLarge)
-                    Switch(
+                    OvershootSwitch(
                         checked = appSettings.readerInvertColors,
                         onCheckedChange = { onSettingsChanged(appSettings.copy(readerInvertColors = it)) }
                     )
@@ -474,7 +474,7 @@ internal fun ColorCorrectionDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Grayscale", style = MaterialTheme.typography.bodyLarge)
-                    Switch(
+                    OvershootSwitch(
                         checked = appSettings.readerGrayscale,
                         onCheckedChange = { onSettingsChanged(appSettings.copy(readerGrayscale = it)) }
                     )
@@ -504,7 +504,7 @@ internal fun ColorCorrectionDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Yellowish background (blue filter)", style = MaterialTheme.typography.bodyLarge)
-                    Switch(
+                    OvershootSwitch(
                         checked = appSettings.readerBlueFilter,
                         onCheckedChange = { onSettingsChanged(appSettings.copy(readerBlueFilter = it)) }
                     )

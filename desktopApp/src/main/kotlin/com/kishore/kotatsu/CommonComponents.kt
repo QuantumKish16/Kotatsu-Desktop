@@ -83,6 +83,12 @@ import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.ImageRequest
+import coil3.request.crossfade
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.ui.draw.clipToBounds
 import coil3.request.maxBitmapSize
 import coil3.size.Size
 import kotlinx.coroutines.Job
@@ -139,19 +145,25 @@ fun MangaCoverWithBadge(
             val uri = java.net.URI(candidate)
             if (!uri.scheme.isNullOrBlank() && !uri.host.isNullOrBlank()) "${uri.scheme}://${uri.host}/" else null
         }.getOrNull()
-        val builder = ImageRequest.Builder(platformContext).data(effectiveCoverUrl)
+        val builder = ImageRequest.Builder(platformContext).data(effectiveCoverUrl).crossfade(200)
         if (origin != null) {
             builder.httpHeaders(NetworkHeaders.Builder().set("Referer", origin).build())
         }
         builder.build()
     }
 
-    Box(modifier = modifier) {
+    val hover = remember { MutableInteractionSource() }
+    val zoom = rememberHoverZoom(hover)
+
+    Box(modifier = modifier.hoverable(hover)) {
         AsyncImage(
             model = coverRequest,
             contentDescription = title,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize().clipToBounds().graphicsLayer {
+                scaleX = zoom.value
+                scaleY = zoom.value
+            }
         )
 
         CoverSnowCapOverlay(
@@ -327,16 +339,34 @@ fun MangaCoverImage(
         }.getOrNull() ?: refererUrl
     }
     val imageRequest = remember(coverUrl, rootReferer) {
-        val builder = ImageRequest.Builder(platformContext).data(coverUrl)
+        val builder = ImageRequest.Builder(platformContext).data(coverUrl).crossfade(200)
         if (rootReferer.startsWith("http", ignoreCase = true)) {
             builder.httpHeaders(NetworkHeaders.Builder().set("Referer", rootReferer).build())
         }
         builder.build()
     }
+    val hover = remember { MutableInteractionSource() }
+    val zoom = rememberHoverZoom(hover)
     AsyncImage(
         model = imageRequest,
         contentDescription = contentDescription,
         contentScale = ContentScale.Crop,
-        modifier = modifier.clip(RoundedCornerShape(8.dp))
+        modifier = modifier
+            .hoverable(hover)
+            .clip(RoundedCornerShape(8.dp))
+            .graphicsLayer {
+                scaleX = zoom.value
+                scaleY = zoom.value
+            }
+    )
+}
+
+/** Scale for a cover image: eases up slightly while the pointer is over it. */
+@Composable
+private fun rememberHoverZoom(source: MutableInteractionSource): State<Float> {
+    val hovered by source.collectIsHoveredAsState()
+    return animateFloatAsState(
+        targetValue = if (hovered) 1.05f else 1f,
+        animationSpec = tween(durationMillis = 180)
     )
 }

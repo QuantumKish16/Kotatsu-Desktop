@@ -218,7 +218,7 @@ internal fun SourcesScreen(
                             Text("Browse")
                         }
 
-                        Switch(
+                        OvershootSwitch(
                             checked = isEnabled,
                             onCheckedChange = { checked ->
                                 val updatedDisabled = if (checked) {
