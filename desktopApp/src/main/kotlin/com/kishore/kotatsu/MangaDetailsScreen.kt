@@ -1,5 +1,6 @@
 package com.kishore.kotatsu
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.window.Tray
 import androidx.compose.ui.graphics.asComposeImageBitmap
 import org.koitharu.kotatsu.parsers.model.ContentRating
@@ -518,11 +519,15 @@ fun MangaDetailsScreen(
                 val cleanDesc = remember(detailedManga.description) {
                     cleanHtmlDescription(detailedManga.description)
                 }
+                var synopsisExpanded by remember(detailedManga.id) { mutableStateOf(false) }
                 Text(
                     text = cleanDesc.ifBlank { if (isRefreshing) "Loading synopsis..." else "No description available." },
                     style = MaterialTheme.typography.bodySmall,
-                    maxLines = 5,
-                    overflow = TextOverflow.Ellipsis
+                    maxLines = if (synopsisExpanded) Int.MAX_VALUE else 5,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .animateContentSize()
+                        .clickable { synopsisExpanded = !synopsisExpanded }
                 )
 
                 if (historyEntry != null && readerChapters.isNotEmpty()) {

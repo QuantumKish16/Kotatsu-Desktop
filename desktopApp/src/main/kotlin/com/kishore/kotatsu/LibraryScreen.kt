@@ -264,7 +264,7 @@ fun SavedLibraryScreen(
 
 
 
-                    Box {
+                    Box(modifier = Modifier.animateItem()) {
                         Card(
                             modifier = Modifier.fillMaxWidth().onPointerEvent(PointerEventType.Press) { event ->
                                 when {
@@ -388,7 +388,7 @@ fun SavedLibraryScreen(
                     }
                     var showContextMenu by remember { mutableStateOf(false) }
 
-                    Box {
+                    Box(modifier = Modifier.animateItem()) {
                         Card(
                             modifier = Modifier.fillMaxWidth().onPointerEvent(PointerEventType.Press) { event ->
                                 when {
