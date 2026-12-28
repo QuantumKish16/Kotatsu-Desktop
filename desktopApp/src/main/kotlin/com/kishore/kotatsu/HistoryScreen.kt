@@ -393,8 +393,10 @@ fun ReadingHistoryScreen(
                                                     .clickable {
                                                         if (selectionMode) {
                                                             selectedIds = if (isSelected) selectedIds - entry.manga.id else selectedIds + entry.manga.id
-                                                        } else {
+                                                        } else if (appSettings.resumeReadingOnClick) {
                                                             onContinueReading(entry)
+                                                        } else {
+                                                            onOpenEntry(entry)
                                                         }
                                                     }
                                                     .onPointerEvent(PointerEventType.Press) { event ->
@@ -504,6 +506,8 @@ fun ReadingHistoryScreen(
                                             .clickable {
                                                 if (selectionMode) {
                                                     selectedIds = if (isSelected) selectedIds - entry.manga.id else selectedIds + entry.manga.id
+                                                } else if (appSettings.resumeReadingOnClick) {
+                                                    onContinueReading(entry)
                                                 } else {
                                                     onOpenEntry(entry)
                                                 }

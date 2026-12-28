@@ -323,7 +323,8 @@ fun MangaCoverImage(
     contentDescription: String,
     modifier: Modifier = Modifier,
     fallbackUrl: String? = null,
-    flightKey: String? = null
+    flightKey: String? = null,
+    isFlightTarget: Boolean = false
 ) {
     val platformContext = LocalPlatformContext.current
     val fadeMillis = if (LocalAnimations.current.animCoverFade) 200 else 0
@@ -338,13 +339,16 @@ fun MangaCoverImage(
     }
     var primaryFailed by remember(coverUrl) { mutableStateOf(false) }
     val shownUrl = displayableCoverUrl(if (primaryFailed) fallbackUrl else coverUrl)
-    val imageRequest = remember(shownUrl, rootReferer, fadeMillis) {
+    val imageRequest = remember(shownUrl, rootReferer, fadeMillis, flightKey) {
         val builder = ImageRequest.Builder(platformContext).data(shownUrl).crossfade(fadeMillis)
         if (rootReferer.startsWith("http", ignoreCase = true)) {
             builder.httpHeaders(NetworkHeaders.Builder().set("Referer", rootReferer).build())
         }
         // Show the already-loaded grid cover while the full one arrives.
-        if (flightKey != null) builder.placeholderMemoryCacheKey("cover:$flightKey").memoryCacheKey(shownUrl)
+        if (flightKey != null) {
+            if (isFlightTarget) builder.placeholderMemoryCacheKey("cover:$flightKey")
+            else builder.memoryCacheKey("cover:$flightKey")
+        }
         builder.build()
     }
     val hover = remember { MutableInteractionSource() }

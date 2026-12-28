@@ -183,6 +183,9 @@ fun KotatsuApp(
         )
     }
     LaunchedEffect(activeTab) {
+        if (activeTab != AppTab.HOME) homeFlightSlot = null
+    }
+    LaunchedEffect(activeTab) {
         if (appSettings.lastActiveTab != activeTab.name) {
             onSettingsChanged(appSettings.copy(lastActiveTab = activeTab.name))
         }

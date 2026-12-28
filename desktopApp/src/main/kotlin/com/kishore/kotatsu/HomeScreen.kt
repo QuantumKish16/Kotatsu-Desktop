@@ -194,6 +194,8 @@ internal fun HomeScreen(
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         continueItems.forEach { entry ->
                                             HomeListMangaRow(
+                                                slot = "cont-list:${entry.manga.id}",
+                                                refererUrl = entry.manga.publicUrl,
                                                 title = entry.manga.title,
                                                 coverUrl = entry.manga.coverUrl,
                                                 subtitle = "${entry.lastChapterTitle} • Page ${entry.lastPageIndex + 1}",
@@ -205,7 +207,7 @@ internal fun HomeScreen(
                                 } else {
                                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         items(continueItems, key = { it.manga.id }) { entry ->
-                                            ContinueReadingCard(entry = entry, onClick = { onResumeHistory(entry) })
+                                            ContinueReadingCard(slot = "cont:${entry.manga.id}", entry = entry, onClick = { onResumeHistory(entry) })
                                         }
                                     }
                                 }
@@ -225,6 +227,8 @@ internal fun HomeScreen(
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         updated.forEach { saved ->
                                             HomeListMangaRow(
+                                                slot = "upd-list:${saved.id}",
+                                                refererUrl = saved.publicUrl,
                                                 title = saved.title,
                                                 coverUrl = saved.coverUrl,
                                                 subtitle = "+${saved.newChaptersCount} new chapter(s)",
@@ -238,6 +242,7 @@ internal fun HomeScreen(
                                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         items(updated, key = { it.id }) { saved ->
                                             CompactSavedMangaCard(
+                                                slot = "upd:${saved.id}",
                                                 saved = saved,
                                                 badge = "+${saved.newChaptersCount}",
                                                 onClick = { onOpenSavedManga(saved) }
@@ -258,6 +263,8 @@ internal fun HomeScreen(
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         historyList.take(8).forEach { entry ->
                                             HomeListMangaRow(
+                                                slot = "read-list:${entry.manga.id}",
+                                                refererUrl = entry.manga.publicUrl,
                                                 title = entry.manga.title,
                                                 coverUrl = entry.manga.coverUrl,
                                                 subtitle = "${entry.lastChapterTitle} • Page ${entry.lastPageIndex + 1}",
@@ -270,6 +277,7 @@ internal fun HomeScreen(
                                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         items(historyList.take(12), key = { "rr_${it.manga.id}" }) { entry ->
                                             CompactSavedMangaCard(
+                                                slot = "read:${entry.manga.id}",
                                                 saved = entry.manga,
                                                 subtitle = entry.lastChapterTitle,
                                                 onClick = { onOpenSavedManga(entry.manga) }
@@ -380,6 +388,8 @@ internal fun HomeScreen(
                                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                             popularManga.take(10).forEach { manga ->
                                                 HomeListMangaRow(
+                                                    slot = "pop-list:${manga.id}",
+                                                    refererUrl = manga.publicUrl,
                                                     title = manga.title,
                                                     coverUrl = manga.coverUrl,
                                                     subtitle = manga.authors.joinToString().ifBlank { "Unknown author" },
@@ -396,16 +406,20 @@ internal fun HomeScreen(
                                                     modifier = Modifier
                                                         .width(135.dp)
                                                         .clip(RoundedCornerShape(8.dp))
-                                                        .clickable { onOpenManga(manga, activePopSource) },
+                                                        .clickable {
+                                                            homeFlightSlot = "pop:${manga.id}"
+                                                            onOpenManga(manga, activePopSource)
+                                                        },
                                                     shape = RoundedCornerShape(8.dp),
                                                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                                                 ) {
                                                     Column {
-                                                        AsyncImage(
-                                                            model = manga.coverUrl,
+                                                        MangaCoverImage(
+                                                            coverUrl = manga.coverUrl,
+                                                            refererUrl = manga.publicUrl,
                                                             contentDescription = manga.title,
-                                                            contentScale = ContentScale.Crop,
+                                                            flightKey = coverFlightKey("pop:${manga.id}", manga.coverUrl),
                                                             modifier = Modifier.fillMaxWidth().height(185.dp)
                                                         )
                                                         Text(
@@ -435,6 +449,8 @@ internal fun HomeScreen(
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                         added.forEach { saved ->
                                             HomeListMangaRow(
+                                                slot = "add-list:${saved.id}",
+                                                refererUrl = saved.publicUrl,
                                                 title = saved.title,
                                                 coverUrl = saved.coverUrl,
                                                 subtitle = saved.authors.joinToString().ifBlank { "Unknown author" },
@@ -446,7 +462,7 @@ internal fun HomeScreen(
                                 } else {
                                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         items(added, key = { "add_${it.id}" }) { saved ->
-                                            CompactSavedMangaCard(saved = saved, onClick = { onOpenSavedManga(saved) })
+                                            CompactSavedMangaCard(slot = "add:${saved.id}", saved = saved, onClick = { onOpenSavedManga(saved) })
                                         }
                                     }
                                 }
@@ -634,6 +650,7 @@ private fun HomeSectionHeader(
 
 @Composable
 private fun ContinueReadingCard(
+    slot: String,
     entry: ReadingHistoryEntry,
     onClick: () -> Unit
 ) {
@@ -641,7 +658,10 @@ private fun ContinueReadingCard(
         modifier = Modifier
             .width(270.dp)
             .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick),
+            .clickable {
+                homeFlightSlot = slot
+                onClick()
+            },
         shape = RoundedCornerShape(8.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -651,10 +671,11 @@ private fun ContinueReadingCard(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AsyncImage(
-                model = entry.manga.coverUrl,
+            MangaCoverImage(
+                coverUrl = entry.manga.coverUrl,
+                refererUrl = entry.manga.publicUrl,
                 contentDescription = entry.manga.title,
-                contentScale = ContentScale.Crop,
+                flightKey = coverFlightKey(slot, entry.manga.coverUrl),
                 modifier = Modifier.size(58.dp, 82.dp).clip(RoundedCornerShape(6.dp))
             )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -671,6 +692,7 @@ private fun ContinueReadingCard(
 
 @Composable
 private fun CompactSavedMangaCard(
+    slot: String,
     saved: SavedManga,
     subtitle: String? = null,
     badge: String? = null,
@@ -680,17 +702,21 @@ private fun CompactSavedMangaCard(
         modifier = Modifier
             .width(135.dp)
             .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick),
+            .clickable {
+                homeFlightSlot = slot
+                onClick()
+            },
         shape = RoundedCornerShape(8.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
     ) {
         Column {
             Box(modifier = Modifier.fillMaxWidth().height(185.dp)) {
-                AsyncImage(
-                    model = saved.coverUrl,
+                MangaCoverImage(
+                    coverUrl = saved.coverUrl,
+                    refererUrl = saved.publicUrl,
                     contentDescription = saved.title,
-                    contentScale = ContentScale.Crop,
+                    flightKey = coverFlightKey(slot, saved.coverUrl),
                     modifier = Modifier.fillMaxSize()
                 )
                 if (!badge.isNullOrBlank()) {
@@ -715,6 +741,8 @@ private fun CompactSavedMangaCard(
 
 @Composable
 private fun HomeListMangaRow(
+    slot: String,
+    refererUrl: String,
     title: String,
     coverUrl: String?,
     subtitle: String,
@@ -726,7 +754,10 @@ private fun HomeListMangaRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick),
+            .clickable {
+                homeFlightSlot = slot
+                onClick()
+            },
         shape = RoundedCornerShape(8.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
@@ -736,10 +767,11 @@ private fun HomeListMangaRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AsyncImage(
-                model = coverUrl,
+            MangaCoverImage(
+                coverUrl = coverUrl,
+                refererUrl = refererUrl,
                 contentDescription = title,
-                contentScale = ContentScale.Crop,
+                flightKey = coverFlightKey(slot, coverUrl),
                 modifier = Modifier.size(48.dp, 68.dp).clip(RoundedCornerShape(6.dp))
             )
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {

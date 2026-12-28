@@ -1000,7 +1000,7 @@ fun SettingsScreen(
                             PreferenceSwitchRow(
                                 icon = Icons.Rounded.PlayArrow,
                                 title = "Resume reading on click",
-                                subtitle = "Continue Reading on Home opens the pages directly. Turn off to see details first.",
+                                subtitle = "Home and History clicks open the pages directly. Turn off to see details first.",
                                 checked = appSettings.resumeReadingOnClick,
                                 onCheckedChange = { onSettingsChanged(appSettings.copy(resumeReadingOnClick = it)) }
                             )

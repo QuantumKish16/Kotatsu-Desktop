@@ -438,7 +438,8 @@ fun MangaDetailsScreen(
                 coverUrl = fullCoverUrl,
                 refererUrl = detailedManga.publicUrl,
                 fallbackUrl = detailedManga.coverUrl,
-                flightKey = initialManga.coverUrl,
+                flightKey = coverFlightKey(homeFlightSlot, initialManga.coverUrl),
+                isFlightTarget = true,
                 contentDescription = detailedManga.title,
                 modifier = Modifier
                     .width(140.dp)
