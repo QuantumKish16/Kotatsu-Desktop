@@ -406,6 +406,7 @@ fun ReadingHistoryScreen(
                                                 Column(modifier = Modifier.padding(8.dp)) {
                                                     Box {
                                                         MangaCoverWithBadge(
+                                                            flightKey = entry.manga.coverUrl,
                                                             coverUrl = entry.manga.coverUrl,
                                                             title = entry.manga.title,
                                                             newChaptersCount = newCount,
@@ -527,6 +528,7 @@ fun ReadingHistoryScreen(
                                                 )
                                             }
                                             MangaCoverWithBadge(
+                                                flightKey = entry.manga.coverUrl,
                                                 coverUrl = entry.manga.coverUrl,
                                                 title = entry.manga.title,
                                                 newChaptersCount = newCount,

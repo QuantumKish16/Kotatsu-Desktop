@@ -2,6 +2,7 @@ package com.kishore.kotatsu
 
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.ui.window.Tray
 import androidx.compose.ui.graphics.asComposeImageBitmap
 import org.koitharu.kotatsu.parsers.model.ContentRating
@@ -130,7 +131,7 @@ private sealed interface RootScreenState {
     ) : RootScreenState
 }
 
-@OptIn(DirectParsersAccess::class)
+@OptIn(DirectParsersAccess::class, androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 @Composable
 fun KotatsuApp(
     userStore: UserDataStore,
@@ -463,6 +464,8 @@ fun KotatsuApp(
             else -> false
         }
     }
+    SharedTransitionLayout {
+    CompositionLocalProvider(LocalCoverSharedScope provides this@SharedTransitionLayout) {
     AnimatedContent(
         targetState = rootScreen,
         contentKey = { state ->
@@ -478,6 +481,8 @@ fun KotatsuApp(
         },
         label = "RootScreenTransition"
     ) { screenMode ->
+    val rootVisibility = this
+    CompositionLocalProvider(LocalCoverVisibilityScope provides rootVisibility) {
     when (screenMode) {
         is RootScreenState.Reader -> {
             val (manga, allChapters, chapterIndex) = screenMode.readerData
@@ -1011,6 +1016,10 @@ fun KotatsuApp(
                         label = "ActiveTabTransition",
                         modifier = Modifier.weight(1f).fillMaxWidth()
                     ) { tab ->
+                    // Only the incoming tab takes part, so a tab fade never has two matching covers.
+                    CompositionLocalProvider(
+                        LocalCoverVisibilityScope provides rootVisibility.takeIf { tab == activeTab }
+                    ) {
                     when (tab) {
                         AppTab.HOME -> HomeScreen(
                             favoritesList = favoritesList,
@@ -1195,13 +1204,17 @@ fun KotatsuApp(
                         }
                     )
                     }
+                    } // tab visibility scope
                     }
                 }
             }
         }
 
     }
+    } // cover visibility scope
     }
+    } // shared scope provider
+    } // SharedTransitionLayout
     if (showFeedbackDialog) {
         FeedbackReportDialog(
             appSettings = appSettings,

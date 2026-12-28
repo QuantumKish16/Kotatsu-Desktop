@@ -127,7 +127,8 @@ fun MangaCoverWithBadge(
     isDownloaded: Boolean = false,
     progressFraction: Float? = null,
     showSnowCap: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    flightKey: String? = null
 ) {
     val platformContext = LocalPlatformContext.current
     val fadeMillis = if (LocalAnimations.current.animCoverFade) 200 else 0
@@ -142,13 +143,14 @@ fun MangaCoverWithBadge(
         if (origin != null) {
             builder.httpHeaders(NetworkHeaders.Builder().set("Referer", origin).build())
         }
+        if (flightKey != null) builder.memoryCacheKey("cover:$flightKey")
         builder.build()
     }
 
     val hover = remember { MutableInteractionSource() }
     val zoom = rememberHoverZoom(hover)
 
-    Box(modifier = modifier.hoverable(hover)) {
+    Box(modifier = modifier.coverFlight(flightKey).hoverable(hover)) {
         AsyncImage(
             model = coverRequest,
             contentDescription = title,
@@ -320,7 +322,8 @@ fun MangaCoverImage(
     refererUrl: String,
     contentDescription: String,
     modifier: Modifier = Modifier,
-    fallbackUrl: String? = null
+    fallbackUrl: String? = null,
+    flightKey: String? = null
 ) {
     val platformContext = LocalPlatformContext.current
     val fadeMillis = if (LocalAnimations.current.animCoverFade) 200 else 0
@@ -340,6 +343,8 @@ fun MangaCoverImage(
         if (rootReferer.startsWith("http", ignoreCase = true)) {
             builder.httpHeaders(NetworkHeaders.Builder().set("Referer", rootReferer).build())
         }
+        // Show the already-loaded grid cover while the full one arrives.
+        if (flightKey != null) builder.placeholderMemoryCacheKey("cover:$flightKey").memoryCacheKey(shownUrl)
         builder.build()
     }
     val hover = remember { MutableInteractionSource() }
@@ -350,6 +355,7 @@ fun MangaCoverImage(
         contentScale = ContentScale.Crop,
         onError = { if (!fallbackUrl.isNullOrBlank() && fallbackUrl != coverUrl) primaryFailed = true },
         modifier = modifier
+            .coverFlight(flightKey)
             .hoverable(hover)
             .clip(RoundedCornerShape(8.dp))
             .graphicsLayer {

@@ -21,6 +21,7 @@ private class AnimationOption(
 
 private val animationOptions = listOf(
     AnimationOption("Screen and tab fades", { it.animScreens }, { s, on -> s.copy(animScreens = on) }),
+    AnimationOption("Cover flight to details", { it.animCoverFlight }, { s, on -> s.copy(animCoverFlight = on) }),
     AnimationOption("Bouncy toggles", { it.animBouncyToggles }, { s, on -> s.copy(animBouncyToggles = on) }),
     AnimationOption("Cover zoom on hover", { it.animCoverZoom }, { s, on -> s.copy(animCoverZoom = on) }),
     AnimationOption("Cover fade-in", { it.animCoverFade }, { s, on -> s.copy(animCoverFade = on) }),

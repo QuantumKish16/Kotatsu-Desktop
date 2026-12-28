@@ -280,6 +280,7 @@ fun SavedLibraryScreen(
                         ) {
                             Column(modifier = Modifier.padding(8.dp)) {
                                 MangaCoverWithBadge(
+                                    flightKey = saved.coverUrl,
                                     coverUrl = saved.coverUrl,
                                     title = saved.title,
                                     newChaptersCount = newCount,
@@ -406,6 +407,7 @@ fun SavedLibraryScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 MangaCoverWithBadge(
+                                    flightKey = saved.coverUrl,
                                     coverUrl = saved.coverUrl,
                                     title = saved.title,
                                     newChaptersCount = newCount,

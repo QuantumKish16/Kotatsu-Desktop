@@ -170,6 +170,7 @@ data class AppSettings(
     val animCoverFade: Boolean = true,
     val animListGlide: Boolean = true,
     val animTextExpand: Boolean = true,
+    val animCoverFlight: Boolean = true,
     val maxSearchSources: Int = 60,
     val compactGrid: Boolean = false,
     val incognitoMode: Boolean = false,

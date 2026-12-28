@@ -641,6 +641,7 @@ fun MangaSearchScreen(
                                 coverUrl = manga.coverUrl,
                                 refererUrl = manga.publicUrl,
                                 contentDescription = manga.title,
+                                flightKey = manga.coverUrl,
                                 modifier = Modifier.width(70.dp).height(100.dp)
                             )
                             Column(modifier = Modifier.weight(1f)) {
