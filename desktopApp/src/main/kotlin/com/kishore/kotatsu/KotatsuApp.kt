@@ -1115,7 +1115,7 @@ fun KotatsuApp(
                                 }
                             },
                             onContinueReading = { entry -> continueHistoryInReader(entry) },
-                            showSnowCap = appSettings.christmasSnowEnabled)
+                            showSnowCap = appSettings.christmasSnowEnabled && isChristmasSeason())
 
                         AppTab.FAVORITES -> SavedLibraryScreen(
                             title = "Saved Favorites",
@@ -1137,7 +1137,7 @@ fun KotatsuApp(
                                     selectedMangaPair = manga to src
                                 }
                             },
-                            showSnowCap = appSettings.christmasSnowEnabled)
+                            showSnowCap = appSettings.christmasSnowEnabled && isChristmasSeason())
 
                         AppTab.BROWSE -> MangaSearchScreen(
                             service = preloadedService,

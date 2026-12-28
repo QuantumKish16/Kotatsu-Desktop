@@ -734,7 +734,7 @@ fun main(args: Array<String>) {
 
                     }
                     AnimatedVisibility(
-                        visible = appSettings.christmasSnowEnabled && !isReadingChapter &&
+                        visible = appSettings.christmasSnowEnabled && isChristmasSeason() && !isReadingChapter &&
                             isWindowVisible && !windowState.isMinimized &&
                             androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused,
                         enter = fadeIn(animationSpec = androidx.compose.animation.core.tween(durationMillis = 500)),

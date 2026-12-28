@@ -457,7 +457,7 @@ fun SettingsScreen(
                             PreferenceSwitchRow(
                                 icon = Icons.Rounded.AcUnit,
                                 title = "Falling snow overlay",
-                                subtitle = "Gentle snowflakes across library screens (fades out while reading)",
+                                subtitle = "Snowflakes on library screens, shown only from 1 December to 5 January",
                                 checked = appSettings.christmasSnowEnabled,
                                 onCheckedChange = { onSettingsChanged(appSettings.copy(christmasSnowEnabled = it)) }
                             )
