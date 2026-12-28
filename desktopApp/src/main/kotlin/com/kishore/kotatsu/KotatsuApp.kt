@@ -1018,7 +1018,17 @@ fun KotatsuApp(
                             appSettings = appSettings,
                             onSettingsChanged = onSettingsChanged,
                             onOpenSavedManga = { openSavedManga(it) },
-                            onResumeHistory = { entry -> continueHistoryInReader(entry) },
+                            onResumeHistory = { entry ->
+                                if (appSettings.resumeReadingOnClick) {
+                                    continueHistoryInReader(entry)
+                                } else {
+                                    val manga = entry.manga.toKotatsuManga()
+                                    val src = runCatching { MangaParserSource.valueOf(entry.manga.sourceName) }.getOrNull()
+                                    if (manga != null && src != null) {
+                                        selectedMangaPair = manga to src
+                                    }
+                                }
+                            },
                             onOpenBookmark = { bm -> openBookmarkInReader(bm) },
                             onOpenManga = { manga, src -> selectedMangaPair = manga to src },
                             onOpenSource = { src ->

@@ -987,6 +987,14 @@ fun SettingsScreen(
                                 OvershootSwitch(checked = appSettings.defaultRtl, onCheckedChange = { onSettingsChanged(appSettings.copy(defaultRtl = it)) })
                             }
 
+                            PreferenceSwitchRow(
+                                icon = Icons.Rounded.PlayArrow,
+                                title = "Resume reading on click",
+                                subtitle = "Continue Reading on Home opens the pages directly. Turn off to see details first.",
+                                checked = appSettings.resumeReadingOnClick,
+                                onCheckedChange = { onSettingsChanged(appSettings.copy(resumeReadingOnClick = it)) }
+                            )
+
                             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
                             // --- SECTION: PANEL DETECTION ---

@@ -163,6 +163,7 @@ data class AppSettings(
     val defaultLanguage: String = "en",
     val defaultReaderModeName: String = "SINGLE",
     val defaultRtl: Boolean = false,
+    val resumeReadingOnClick: Boolean = true,
     val maxSearchSources: Int = 60,
     val compactGrid: Boolean = false,
     val incognitoMode: Boolean = false,
