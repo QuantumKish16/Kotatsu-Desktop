@@ -526,7 +526,7 @@ fun MangaDetailsScreen(
                     maxLines = if (synopsisExpanded) Int.MAX_VALUE else 5,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
-                        .animateContentSize()
+                        .then(if (LocalAnimations.current.animTextExpand) Modifier.animateContentSize() else Modifier)
                         .clickable { synopsisExpanded = !synopsisExpanded }
                 )
 

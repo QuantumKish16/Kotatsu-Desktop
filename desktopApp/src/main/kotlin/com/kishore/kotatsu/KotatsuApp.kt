@@ -1,5 +1,7 @@
 package com.kishore.kotatsu
 
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.EnterTransition
 import androidx.compose.ui.window.Tray
 import androidx.compose.ui.graphics.asComposeImageBitmap
 import org.koitharu.kotatsu.parsers.model.ContentRating
@@ -471,7 +473,8 @@ fun KotatsuApp(
             }
         },
         transitionSpec = {
-            (fadeIn(tween(180))).togetherWith(fadeOut(tween(140)))
+            if (appSettings.animScreens) fadeIn(tween(180)).togetherWith(fadeOut(tween(140)))
+            else EnterTransition.None.togetherWith(ExitTransition.None)
         },
         label = "RootScreenTransition"
     ) { screenMode ->
@@ -1002,7 +1005,8 @@ fun KotatsuApp(
                     AnimatedContent(
                         targetState = activeTab,
                         transitionSpec = {
-                            fadeIn(tween(160)).togetherWith(fadeOut(tween(120)))
+                            if (appSettings.animScreens) fadeIn(tween(160)).togetherWith(fadeOut(tween(120)))
+                            else EnterTransition.None.togetherWith(ExitTransition.None)
                         },
                         label = "ActiveTabTransition",
                         modifier = Modifier.weight(1f).fillMaxWidth()

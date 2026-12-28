@@ -497,7 +497,7 @@ fun ReadingHistoryScreen(
                                 val isSelected = entry.manga.id in selectedIds
                                 var showContextMenu by remember { mutableStateOf(false) }
 
-                                Box(modifier = Modifier.animateItem()) {
+                                Box(modifier = if (LocalAnimations.current.animListGlide) Modifier.animateItem() else Modifier) {
                                     Card(
                                         modifier = Modifier.fillMaxWidth()
                                             .clickable {

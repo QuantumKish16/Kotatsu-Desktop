@@ -444,6 +444,16 @@ fun SettingsScreen(
                                     onClick = { showCustomThemeDialog = true }
                                 )
                             }
+                            var showAnimationsDialog by remember { mutableStateOf(false) }
+                            PreferenceClickRow(
+                                icon = Icons.Rounded.Animation,
+                                title = "Animations",
+                                subtitle = "Choose which animations and transitions are on",
+                                onClick = { showAnimationsDialog = true }
+                            )
+                            if (showAnimationsDialog) {
+                                AnimationsDialog(appSettings, onSettingsChanged) { showAnimationsDialog = false }
+                            }
                             PreferenceSwitchRow(
                                 icon = Icons.Rounded.AcUnit,
                                 title = "Falling snow overlay",

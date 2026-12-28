@@ -264,7 +264,7 @@ fun SavedLibraryScreen(
 
 
 
-                    Box(modifier = Modifier.animateItem()) {
+                    Box(modifier = if (LocalAnimations.current.animListGlide) Modifier.animateItem() else Modifier) {
                         Card(
                             modifier = Modifier.fillMaxWidth().onPointerEvent(PointerEventType.Press) { event ->
                                 when {
@@ -388,7 +388,7 @@ fun SavedLibraryScreen(
                     }
                     var showContextMenu by remember { mutableStateOf(false) }
 
-                    Box(modifier = Modifier.animateItem()) {
+                    Box(modifier = if (LocalAnimations.current.animListGlide) Modifier.animateItem() else Modifier) {
                         Card(
                             modifier = Modifier.fillMaxWidth().onPointerEvent(PointerEventType.Press) { event ->
                                 when {

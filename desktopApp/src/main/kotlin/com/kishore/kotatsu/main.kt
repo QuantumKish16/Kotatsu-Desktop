@@ -617,6 +617,7 @@ fun main(args: Array<String>) {
                                             statusText = startupStatus
                                         )
                                     } else {
+                                        androidx.compose.runtime.CompositionLocalProvider(LocalAnimations provides appSettings) {
                                         KotatsuApp(
                                             userStore = pair.first,
                                             preloadedService = pair.second,
@@ -629,6 +630,7 @@ fun main(args: Array<String>) {
                                                 appSettings = updated
                                             }
                                         )
+                                        }
                                     }
                                 }
                             }

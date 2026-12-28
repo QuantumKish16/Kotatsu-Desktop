@@ -41,7 +41,7 @@ fun OvershootSwitch(
     // Lower dampingRatio = more bounce; higher stiffness = faster.
     val thumbCenter by animateDpAsState(
         targetValue = if (checked) 36.dp else 16.dp,
-        animationSpec = spring(dampingRatio = 0.4f, stiffness = Spring.StiffnessMediumLow)
+        animationSpec = spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMediumLow)
     )
     val thumbSize by animateDpAsState(
         targetValue = when {

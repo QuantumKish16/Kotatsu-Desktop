@@ -130,14 +130,15 @@ fun MangaCoverWithBadge(
     modifier: Modifier = Modifier
 ) {
     val platformContext = LocalPlatformContext.current
+    val fadeMillis = if (LocalAnimations.current.animCoverFade) 200 else 0
     val effectiveCoverUrl = remember(coverUrl) { displayableCoverUrl(coverUrl) }
-    val coverRequest = remember(effectiveCoverUrl, refererUrl) {
+    val coverRequest = remember(effectiveCoverUrl, refererUrl, fadeMillis) {
         val candidate = if (refererUrl.startsWith("http", ignoreCase = true)) refererUrl else effectiveCoverUrl.orEmpty()
         val origin = runCatching {
             val uri = java.net.URI(candidate)
             if (!uri.scheme.isNullOrBlank() && !uri.host.isNullOrBlank()) "${uri.scheme}://${uri.host}/" else null
         }.getOrNull()
-        val builder = ImageRequest.Builder(platformContext).data(effectiveCoverUrl).crossfade(200)
+        val builder = ImageRequest.Builder(platformContext).data(effectiveCoverUrl).crossfade(fadeMillis)
         if (origin != null) {
             builder.httpHeaders(NetworkHeaders.Builder().set("Referer", origin).build())
         }
@@ -322,6 +323,7 @@ fun MangaCoverImage(
     fallbackUrl: String? = null
 ) {
     val platformContext = LocalPlatformContext.current
+    val fadeMillis = if (LocalAnimations.current.animCoverFade) 200 else 0
     val rootReferer = remember(refererUrl, coverUrl) {
         val candidate = if (refererUrl.startsWith("http", ignoreCase = true)) refererUrl else coverUrl.orEmpty()
         runCatching {
@@ -333,8 +335,8 @@ fun MangaCoverImage(
     }
     var primaryFailed by remember(coverUrl) { mutableStateOf(false) }
     val shownUrl = displayableCoverUrl(if (primaryFailed) fallbackUrl else coverUrl)
-    val imageRequest = remember(shownUrl, rootReferer) {
-        val builder = ImageRequest.Builder(platformContext).data(shownUrl).crossfade(200)
+    val imageRequest = remember(shownUrl, rootReferer, fadeMillis) {
+        val builder = ImageRequest.Builder(platformContext).data(shownUrl).crossfade(fadeMillis)
         if (rootReferer.startsWith("http", ignoreCase = true)) {
             builder.httpHeaders(NetworkHeaders.Builder().set("Referer", rootReferer).build())
         }
@@ -362,7 +364,7 @@ fun MangaCoverImage(
 private fun rememberHoverZoom(source: MutableInteractionSource): State<Float> {
     val hovered by source.collectIsHoveredAsState()
     return animateFloatAsState(
-        targetValue = if (hovered) 1.05f else 1f,
+        targetValue = if (hovered && LocalAnimations.current.animCoverZoom) 1.05f else 1f,
         animationSpec = tween(durationMillis = 180)
     )
 }
