@@ -130,15 +130,7 @@ fun MangaCoverWithBadge(
     modifier: Modifier = Modifier
 ) {
     val platformContext = LocalPlatformContext.current
-    val effectiveCoverUrl = remember(coverUrl) {
-        val raw = coverUrl?.trim().orEmpty()
-        if (raw.startsWith("http", ignoreCase = true) && raw.substringBefore('?').endsWith(".avif", ignoreCase = true)) {
-            val encoded = java.net.URLEncoder.encode(raw, "UTF-8")
-            "https://wsrv.nl"
-        } else {
-            coverUrl
-        }
-    }
+    val effectiveCoverUrl = remember(coverUrl) { displayableCoverUrl(coverUrl) }
     val coverRequest = remember(effectiveCoverUrl, refererUrl) {
         val candidate = if (refererUrl.startsWith("http", ignoreCase = true)) refererUrl else effectiveCoverUrl.orEmpty()
         val origin = runCatching {
@@ -326,7 +318,8 @@ fun MangaCoverImage(
     coverUrl: String?,
     refererUrl: String,
     contentDescription: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    fallbackUrl: String? = null
 ) {
     val platformContext = LocalPlatformContext.current
     val rootReferer = remember(refererUrl, coverUrl) {
@@ -338,8 +331,10 @@ fun MangaCoverImage(
             } else null
         }.getOrNull() ?: refererUrl
     }
-    val imageRequest = remember(coverUrl, rootReferer) {
-        val builder = ImageRequest.Builder(platformContext).data(coverUrl).crossfade(200)
+    var primaryFailed by remember(coverUrl) { mutableStateOf(false) }
+    val shownUrl = displayableCoverUrl(if (primaryFailed) fallbackUrl else coverUrl)
+    val imageRequest = remember(shownUrl, rootReferer) {
+        val builder = ImageRequest.Builder(platformContext).data(shownUrl).crossfade(200)
         if (rootReferer.startsWith("http", ignoreCase = true)) {
             builder.httpHeaders(NetworkHeaders.Builder().set("Referer", rootReferer).build())
         }
@@ -351,6 +346,7 @@ fun MangaCoverImage(
         model = imageRequest,
         contentDescription = contentDescription,
         contentScale = ContentScale.Crop,
+        onError = { if (!fallbackUrl.isNullOrBlank() && fallbackUrl != coverUrl) primaryFailed = true },
         modifier = modifier
             .hoverable(hover)
             .clip(RoundedCornerShape(8.dp))
@@ -369,4 +365,14 @@ private fun rememberHoverZoom(source: MutableInteractionSource): State<Float> {
         targetValue = if (hovered) 1.05f else 1f,
         animationSpec = tween(durationMillis = 180)
     )
+}
+
+/** Skia can't decode AVIF, so those covers are converted through wsrv.nl. */
+private fun displayableCoverUrl(url: String?): String? {
+    val raw = url?.trim().orEmpty()
+    val isRemoteAvif = raw.startsWith("http", ignoreCase = true) &&
+        raw.substringBefore('?').endsWith(".avif", ignoreCase = true)
+    if (!isRemoteAvif) return url
+    val encoded = java.net.URLEncoder.encode(raw, "UTF-8")
+    return "https://wsrv.nl/?url=$encoded&output=webp"
 }

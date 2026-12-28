@@ -436,6 +436,7 @@ fun MangaDetailsScreen(
             MangaCoverImage(
                 coverUrl = fullCoverUrl,
                 refererUrl = detailedManga.publicUrl,
+                fallbackUrl = detailedManga.coverUrl,
                 contentDescription = detailedManga.title,
                 modifier = Modifier
                     .width(140.dp)
