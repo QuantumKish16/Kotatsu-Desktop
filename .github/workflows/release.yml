@@ -34,7 +34,7 @@ jobs:
         run: Compress-Archive -Path "desktopApp/build/compose/binaries/main-release/app/*" -DestinationPath "KotatsuDesktop-Windows-Portable.zip"
 
       - name: Upload Windows Artifacts
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           draft: true
           files: |
@@ -95,7 +95,7 @@ jobs:
           flatpak build-bundle flatpak-repo KotatsuDesktop-Linux-x86_64.flatpak io.github.quantumkish16.KotatsuDesktop
 
       - name: Upload Linux Artifacts
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           draft: true
           files: |
