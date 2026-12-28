@@ -1013,7 +1013,10 @@ fun KotatsuApp(
                     AnimatedContent(
                         targetState = activeTab,
                         transitionSpec = {
-                            if (appSettings.animScreens) fadeIn(tween(160)).togetherWith(fadeOut(tween(120)))
+                            if (appSettings.animScreenRise) {
+                                (fadeIn(tween(250)) + slideInVertically(tween(250)) { height -> height / 24 })
+                                    .togetherWith(fadeOut(tween(90)))
+                            } else if (appSettings.animScreens) fadeIn(tween(160)).togetherWith(fadeOut(tween(120)))
                             else EnterTransition.None.togetherWith(ExitTransition.None)
                         },
                         label = "ActiveTabTransition",

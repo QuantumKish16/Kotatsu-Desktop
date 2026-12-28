@@ -165,6 +165,7 @@ data class AppSettings(
     val defaultRtl: Boolean = false,
     val resumeReadingOnClick: Boolean = true,
     val animScreens: Boolean = true,
+    val animScreenRise: Boolean = true,
     val animBouncyToggles: Boolean = true,
     val animCoverZoom: Boolean = true,
     val animCoverFade: Boolean = true,
