@@ -415,6 +415,7 @@ fun KotatsuApp(
     val isReading = readerState != null
     LaunchedEffect(appSettings.kotatsuSyncEnabled, appSettings.kotatsuSyncToken, windowFocused, isReading) {
         if (!appSettings.kotatsuSyncEnabled || appSettings.kotatsuSyncToken.isBlank()) return@LaunchedEffect
+        delay(5_000L) // let the first screen and covers load before syncing
         while (true) {
             // Separate scope, so a focus change doesn't cancel a sync halfway
             syncScope.launch {
