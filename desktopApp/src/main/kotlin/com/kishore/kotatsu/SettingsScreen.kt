@@ -201,7 +201,8 @@ private fun <T> SingleChoicePreferenceDialog(
     options: List<Pair<T, String>>,
     selectedValue: T,
     onSelect: (T) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    note: String? = null
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -236,6 +237,14 @@ private fun <T> SingleChoicePreferenceDialog(
                         )
                         Text(text = label, style = MaterialTheme.typography.bodyLarge)
                     }
+                }
+                if (note != null) {
+                    Text(
+                        text = note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.padding(top = 8.dp, start = 4.dp)
+                    )
                 }
             }
         },
@@ -444,7 +453,8 @@ fun SettingsScreen(
                                     options = AppLanguage.entries.map { it.name to it.label },
                                     selectedValue = appSettings.uiLanguageName,
                                     onSelect = { onSettingsChanged(appSettings.copy(uiLanguageName = it)) },
-                                    onDismiss = { showLanguageDialog = false }
+                                    onDismiss = { showLanguageDialog = false },
+                                    note = tr("More languages such as Russian and Indonesian are coming soon.", language)
                                 )
                             }
                             PreferenceClickRow(

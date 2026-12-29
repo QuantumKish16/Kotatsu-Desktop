@@ -463,7 +463,7 @@ fun KotatsuApp(
         else -> RootScreenState.Main
     }
     LaunchedEffect(rootScreen is RootScreenState.Details, rootScreen is RootScreenState.Main, activeTab, activeSettingsSubScreen) {
-        if (rootScreen !is RootScreenState.Reader) {
+        if (rootScreen is RootScreenState.Main) {
             runCatching { appFocusRequester.requestFocus() }
         }
     }
@@ -511,45 +511,47 @@ fun KotatsuApp(
         is RootScreenState.Reader -> {
             val (manga, allChapters, chapterIndex) = screenMode.readerData
             val activeSource = screenMode.pair.second
-            MangaReaderScreen(
-                manga = manga,
-                chapters = allChapters,
-                currentChapterIndex = chapterIndex,
-                initialPageIndex = screenMode.initialPage,
-                appSettings = appSettings,
-                isFullscreen = isFullscreen,
-                userStore = userStore,
-                onToggleFullscreen = onToggleFullscreen,
-                onSettingsChanged = onSettingsChanged,
-                onOpenSettings = {
-                    backGuard.dispatchClick {
+            TranslationSelectionLayer {
+                MangaReaderScreen(
+                    manga = manga,
+                    chapters = allChapters,
+                    currentChapterIndex = chapterIndex,
+                    initialPageIndex = screenMode.initialPage,
+                    appSettings = appSettings,
+                    isFullscreen = isFullscreen,
+                    userStore = userStore,
+                    onToggleFullscreen = onToggleFullscreen,
+                    onSettingsChanged = onSettingsChanged,
+                    onOpenSettings = {
+                        backGuard.dispatchClick {
+                            readerState = null
+                            selectedMangaPair = null
+                            activeSettingsSubScreen = null
+                            navigateToTab(AppTab.SETTINGS)
+                        }
+                    },
+                    source = activeSource,
+                    service = preloadedService,
+                    downloadManager = downloadManager,
+                    onProgressUpdated = { chapter, pageIdx ->
+                        // Respect Incognito Mode: do not record history when active
+                        if (!appSettings.incognitoMode) {
+                            userStore.recordReadingProgress(manga, activeSource, chapter, pageIdx)
+                            refreshUserData()
+                        }
+                    },
+                    onSelectChapterIndex = { newIndex ->
+                        initialReaderPage = 0
+                        readerState = Triple(manga, allChapters, newIndex)
+                    },
+                    onBack = {
+                        initialReaderPage = 0
                         readerState = null
-                        selectedMangaPair = null
-                        activeSettingsSubScreen = null
-                        navigateToTab(AppTab.SETTINGS)
-                    }
-                },
-                source = activeSource,
-                service = preloadedService,
-                downloadManager = downloadManager,
-                onProgressUpdated = { chapter, pageIdx ->
-                    // Respect Incognito Mode: do not record history when active
-                    if (!appSettings.incognitoMode) {
-                        userStore.recordReadingProgress(manga, activeSource, chapter, pageIdx)
-                        refreshUserData()
-                    }
-                },
-                onSelectChapterIndex = { newIndex ->
-                    initialReaderPage = 0
-                    readerState = Triple(manga, allChapters, newIndex)
-                },
-                onBack = {
-                    initialReaderPage = 0
-                    readerState = null
-                },
-                panelModelManager = panelModelManager,
-                colorizationService = colorizationService,
-                backGuard = backGuard)
+                    },
+                    panelModelManager = panelModelManager,
+                    colorizationService = colorizationService,
+                    backGuard = backGuard)
+            }
         }
 
         is RootScreenState.Details -> {

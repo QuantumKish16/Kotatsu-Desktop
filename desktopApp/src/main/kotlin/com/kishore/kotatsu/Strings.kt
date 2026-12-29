@@ -14,6 +14,7 @@ internal val LocalAppLanguage = staticCompositionLocalOf { AppLanguage.ENGLISH }
 
 // The English text is the key; anything missing falls back to English
 private val tamil = mapOf(
+    "More languages such as Russian and Indonesian are coming soon." to "ரஷ்யன், இந்தோனேசியன் போன்ற மேலும் பல மொழிகள் விரைவில் வரும்.",
     "All Sources" to "அனைத்து மூலங்கள்",
     "Assign Categories" to "வகைகளை ஒதுக்கு",
     "Cancel" to "ரத்து செய்",
@@ -61,6 +62,9 @@ private val tamil = mapOf(
     "Falling snow overlay" to "பனிப்பொழிவு விளைவு",
     "Smooth mouse-wheel scrolling" to "மென்மையான சுட்டி உருட்டல்",
     "Hide NSFW / adult content" to "வயதுவந்தோர் உள்ளடக்கத்தை மறை",
+    "Translate" to "மொழிபெயர்",
+    "Selected area" to "தேர்ந்தெடுத்த பகுதி",
+    "Drag a box around a speech bubble. Press Esc to cancel." to "உரையாடல் குமிழைச் சுற்றி ஒரு பெட்டியை வரையவும். ரத்து செய்ய Esc அழுத்தவும்.",
     "Home" to "முகப்பு",
     "Browse" to "உலாவு",
     "Sources" to "மூலங்கள்",
