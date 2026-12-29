@@ -1,6 +1,7 @@
 package com.kishore.kotatsu
 
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.EnterTransition
@@ -408,27 +409,42 @@ fun KotatsuApp(
     var readerState by remember { mutableStateOf<Triple<Manga, List<MangaChapter>, Int>?>(null) }
     var initialReaderPage by remember { mutableStateOf(0) }
 
-    // Sync on startup, window focus change, reader open/close, and every 5 minutes
+    // Sync like the phone app: when something changes, with an occasional background check
     val syncScope = rememberCoroutineScope()
     val syncMutex = remember { Mutex() }
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     val isReading = readerState != null
-    LaunchedEffect(appSettings.kotatsuSyncEnabled, appSettings.kotatsuSyncToken, windowFocused, isReading) {
-        if (!appSettings.kotatsuSyncEnabled || appSettings.kotatsuSyncToken.isBlank()) return@LaunchedEffect
-        delay(5_000L) // let the first screen and covers load before syncing
-        while (true) {
-            // Separate scope, so a focus change doesn't cancel a sync halfway
-            syncScope.launch {
-                if (!syncMutex.tryLock()) return@launch
-                try {
-                    KotatsuSyncClient.syncAll(userStore.getSettings(), userStore, onSettingsChanged)
-                        .onSuccess { refreshUserData() }
-                        .onFailure { println("AUTO SYNC FAILED: ${it.message}") }
-                } finally {
-                    syncMutex.unlock()
-                }
+    val syncOn = appSettings.kotatsuSyncEnabled && appSettings.kotatsuSyncToken.isNotBlank()
+
+    fun autoSync(minGapMs: Long = 0L) {
+        syncScope.launch {
+            syncMutex.withLock {
+                val last = userStore.getSettings().lastKotatsuSyncMillis
+                if (System.currentTimeMillis() - last < minGapMs) return@withLock
+                KotatsuSyncClient.syncAll(userStore.getSettings(), userStore, onSettingsChanged)
+                    .onSuccess { refreshUserData() }
+                    .onFailure { println("AUTO SYNC FAILED: ${it.message}") }
             }
-            delay(300_000L)
+        }
+    }
+
+    // Startup, new chapter, new or removed title, reader opened or closed
+    val readChapters = historyList.map { it.manga.id to it.lastChapterId }
+    val savedTitles = favoritesList.map { it.id }
+    LaunchedEffect(syncOn, readChapters, savedTitles, isReading) {
+        if (!syncOn) return@LaunchedEffect
+        delay(5_000L) // groups quick changes into one sync
+        autoSync()
+    }
+    // Picks up phone reading when you return to the app, at most once per 5 minutes
+    LaunchedEffect(syncOn, windowFocused) {
+        if (syncOn && windowFocused) autoSync(minGapMs = 300_000L)
+    }
+    // Background check, using the interval chosen in Settings (6 hours by default)
+    LaunchedEffect(syncOn, appSettings.kotatsuSyncIntervalHours) {
+        while (syncOn) {
+            delay(appSettings.kotatsuSyncIntervalHours.coerceAtLeast(1) * 3_600_000L)
+            autoSync()
         }
     }
 
