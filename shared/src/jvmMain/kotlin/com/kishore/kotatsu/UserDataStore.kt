@@ -580,6 +580,7 @@ class UserDataStore(
             )
         )
         saveToDisk()
+        clearBadgeIfLatestRead(manga.id, chapter.id)
     }
 
 
@@ -627,6 +628,16 @@ class UserDataStore(
     }
 
     fun getCachedDetails(mangaId: Long): CachedMangaDetails? = currentData.cachedDetails[mangaId]
+
+    // Clears the "new chapter" badge once the newest chapter (of that branch) has been read
+    private fun clearBadgeIfLatestRead(mangaId: Long, chapterId: Long) {
+        if (getNewChaptersCount(mangaId) == 0) return
+        val chapters = currentData.cachedDetails[mangaId]?.chapters ?: return
+        val read = chapters.find { it.id == chapterId } ?: return
+        if (chapters.any { it.branch == read.branch && it.number > read.number }) return
+        clearFavoriteNewChapterBadge(mangaId)
+        removeUpdateFeedItem(mangaId)
+    }
 
     fun clearNewChaptersBadge(mangaId: Long) {
         val existing = currentData.cachedDetails[mangaId] ?: return
@@ -1469,6 +1480,8 @@ class UserDataStore(
             settings = currentData.settings.copy(deletedHistoryIds = deletedHist)
         )
         saveToDisk()
+        // Also covers chapters read on the phone
+        currentData.history.forEach { clearBadgeIfLatestRead(it.manga.id, it.lastChapterId) }
         val sampleHistObj = remoteHistory.firstOrNull()?.jsonObject
         val outHistory = kotlinx.serialization.json.buildJsonArray {
             historyByMangaId.values.forEach { entry ->
