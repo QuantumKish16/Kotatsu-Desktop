@@ -193,7 +193,7 @@ fun ReadingHistoryScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
-                    Text("Reading History", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(t("Reading History"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Text(
                         "${filteredHistory.size} of ${history.size} series",
                         style = MaterialTheme.typography.bodySmall,
@@ -219,7 +219,7 @@ fun ReadingHistoryScreen(
                         if (selectionMode) {
                             OutlinedButton(onClick = {
                                 selectedIds = filteredHistory.map { it.manga.id }.toSet()
-                            }) { Text("Select All") }
+                            }) { Text(t("Select All")) }
                             Button(
                                 enabled = selectedIds.isNotEmpty(),
                                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
@@ -232,7 +232,7 @@ fun ReadingHistoryScreen(
                             OutlinedButton(onClick = { showClearAllConfirm = true }) {
                                 Icon(Icons.Rounded.DeleteSweep, null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Clear All")
+                                Text(t("Clear All"))
                             }
                         }
                     }
@@ -250,7 +250,7 @@ fun ReadingHistoryScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search history by title, chapter, or source...") },
+                    placeholder = { Text(t("Search history by title, chapter, or source...")) },
                     leadingIcon = { Icon(Icons.Rounded.Search, null, modifier = Modifier.size(18.dp)) },
                     singleLine = true,
                     modifier = Modifier.weight(1f)
@@ -268,7 +268,7 @@ fun ReadingHistoryScreen(
                         }
                     )
                     DropdownMenu(expanded = sourceMenuOpen, onDismissRequest = { sourceMenuOpen = false }) {
-                        DropdownMenuItem(text = { Text("All Sources") }, onClick = {
+                        DropdownMenuItem(text = { Text(t("All Sources")) }, onClick = {
                             selectedSourceFilter = null
                             sourceMenuOpen = false
                         })
@@ -312,8 +312,8 @@ fun ReadingHistoryScreen(
                                 userStore.restoreHistoryEntries(undoDeletedEntries)
                                 undoDeletedEntries = emptyList()
                                 onDataChanged()
-                            }) { Text("Undo") }
-                            TextButton(onClick = { undoDeletedEntries = emptyList() }) { Text("Dismiss") }
+                            }) { Text(t("Undo")) }
+                            TextButton(onClick = { undoDeletedEntries = emptyList() }) { Text(t("Dismiss")) }
                         }
                     }
                 }
@@ -574,7 +574,7 @@ fun ReadingHistoryScreen(
                                             ) {
                                                 Icon(Icons.AutoMirrored.Rounded.MenuBook, null, modifier = Modifier.size(16.dp))
                                                 Spacer(Modifier.width(6.dp))
-                                                Text("Continue")
+                                                Text(t("Continue"))
                                             }
                                             IconButton(onClick = { deleteEntriesWithUndo(listOf(entry)) }) {
                                                 Icon(Icons.Rounded.DeleteOutline, "Remove from history")
@@ -611,7 +611,7 @@ fun ReadingHistoryScreen(
     if (showClearAllConfirm) {
         AlertDialog(
             onDismissRequest = { showClearAllConfirm = false },
-            title = { Text("Clear Entire History?") },
+            title = { Text(t("Clear Entire History?")) },
             text = { Text("This will remove all ${history.size} reading history entries. Your favorites, downloaded chapters, and metadata will not be deleted.") },
             confirmButton = {
                 Button(
@@ -622,10 +622,10 @@ fun ReadingHistoryScreen(
                         showClearAllConfirm = false
                         onDataChanged()
                     }
-                ) { Text("Clear All") }
+                ) { Text(t("Clear All")) }
             },
             dismissButton = {
-                TextButton(onClick = { showClearAllConfirm = false }) { Text("Cancel") }
+                TextButton(onClick = { showClearAllConfirm = false }) { Text(t("Cancel")) }
             }
         )
     }
@@ -652,7 +652,7 @@ fun ReadingHistoryScreen(
 
         AlertDialog(onDismissRequest = onDismiss, title = {
             Column {
-                Text("Save manga", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text(t("Save manga"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Text(
                     text = mangaTitle,
                     style = MaterialTheme.typography.bodyMedium,
@@ -670,7 +670,7 @@ fun ReadingHistoryScreen(
                 ) {
                     RadioButton(selected = selectedMode == 0, onClick = { selectedMode = 0 })
                     Column(modifier = Modifier.padding(start = 8.dp)) {
-                        Text("The whole manga", style = MaterialTheme.typography.bodyLarge)
+                        Text(t("The whole manga"), style = MaterialTheme.typography.bodyLarge)
                         Text(
                             text = "$totalChapters chapters",
                             style = MaterialTheme.typography.bodySmall,
@@ -785,11 +785,11 @@ fun ReadingHistoryScreen(
                     }
                     onConfirmSave(selectedMode, count, selectedFormat)
                 }) {
-                Text("Save")
+                Text(t("Save"))
             }
         }, dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text(t("Cancel"))
             }
         })
     }
@@ -820,7 +820,7 @@ internal fun HistoryItemContextMenu(
     ) {
         DropdownMenuItem(
             leadingIcon = { Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null) },
-            text = { Text("Continue Reading") },
+            text = { Text(t("Continue Reading")) },
             onClick = {
                 onDismiss()
                 onContinueReading()
@@ -828,7 +828,7 @@ internal fun HistoryItemContextMenu(
         )
         DropdownMenuItem(
             leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null) },
-            text = { Text("Open Manga") },
+            text = { Text(t("Open Manga")) },
             onClick = {
                 onDismiss()
                 onOpen()
@@ -837,7 +837,7 @@ internal fun HistoryItemContextMenu(
         if (!entry.manga.coverUrl.isNullOrBlank()) {
             DropdownMenuItem(
                 leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
-                text = { Text("View Cover Image") },
+                text = { Text(t("View Cover Image")) },
                 onClick = {
                     onDismiss()
                     onViewCover()
@@ -846,7 +846,7 @@ internal fun HistoryItemContextMenu(
         }
         DropdownMenuItem(
             leadingIcon = { Icon(Icons.Rounded.DoneAll, contentDescription = null) },
-            text = { Text("Mark All Read / Clear Badge") },
+            text = { Text(t("Mark All Read / Clear Badge")) },
             onClick = {
                 userStore.clearFavoriteNewChapterBadge(entry.manga.id)
                 val manga = entry.manga.toKotatsuManga()
@@ -892,7 +892,7 @@ internal fun HistoryItemContextMenu(
         )
         DropdownMenuItem(
             leadingIcon = { Icon(Icons.Rounded.RestartAlt, contentDescription = null) },
-            text = { Text("Reset Read Chapters") },
+            text = { Text(t("Reset Read Chapters")) },
             onClick = {
                 userStore.resetReadChapters(entry.manga.id)
                 onDataChanged()
@@ -903,14 +903,14 @@ internal fun HistoryItemContextMenu(
             Icon(
                 Icons.Rounded.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error
             )
-        }, text = { Text("Remove from History", color = MaterialTheme.colorScheme.error) }, onClick = {
+        }, text = { Text(t("Remove from History"), color = MaterialTheme.colorScheme.error) }, onClick = {
             onRemoveWithUndo()
             onDataChanged()
             onDismiss()
         })
         DropdownMenuItem(
             leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
-            text = { Text("Check for Updates") },
+            text = { Text(t("Check for Updates")) },
             onClick = {
                 onDismiss()
                 scope.launch {

@@ -247,7 +247,7 @@ internal fun ReaderColorizationDialog(
                                 contentColor = Color.White
                             )
                         ) {
-                            Text("Done")
+                            Text(t("Done"))
                         }
                         IconButton(onClick = onDismiss) {
                             Icon(Icons.Rounded.Close, "Close (Esc)", tint = Color.White)
@@ -590,7 +590,7 @@ internal fun ReaderColorizationDialog(
                                 LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Text("Chapter: ${chapterProgress.completedPages}/${chapterProgress.totalPages} pages", style = MaterialTheme.typography.labelSmall)
-                                    TextButton(onClick = onCancelChapter) { Text("Cancel") }
+                                    TextButton(onClick = onCancelChapter) { Text(t("Cancel")) }
                                 }
                             }
 
@@ -643,7 +643,7 @@ internal fun ReaderColorizationDialog(
                                             LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
                                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                                 Text(exp.phase, style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
-                                                TextButton(onClick = onCancelCbzExport) { Text("Cancel") }
+                                                TextButton(onClick = onCancelCbzExport) { Text(t("Cancel")) }
                                             }
                                         } else {
                                             val outFile = exp.outputFile
@@ -829,11 +829,11 @@ internal fun ReaderColorizationDialog(
                                                     is ModelDownloadState.NotDownloaded -> Button(onClick = { colorizationService.modelManager.startOrResumeDownload(spec.id) }) { Text("Download (${"%.0f".format(sizeMb)} MB)") }
                                                     is ModelDownloadState.Downloading -> {
                                                         OutlinedButton(onClick = { colorizationService.modelManager.pauseDownload(spec.id) }) { Text("Pause") }
-                                                        TextButton(onClick = { colorizationService.modelManager.cancelDownload(spec.id) }) { Text("Cancel") }
+                                                        TextButton(onClick = { colorizationService.modelManager.cancelDownload(spec.id) }) { Text(t("Cancel")) }
                                                     }
                                                     is ModelDownloadState.Paused -> {
                                                         Button(onClick = { colorizationService.modelManager.startOrResumeDownload(spec.id) }) { Text("Resume") }
-                                                        TextButton(onClick = { colorizationService.modelManager.cancelDownload(spec.id) }) { Text("Cancel") }
+                                                        TextButton(onClick = { colorizationService.modelManager.cancelDownload(spec.id) }) { Text(t("Cancel")) }
                                                     }
                                                     is ModelDownloadState.Verifying -> Text("Verifying SHA-256...", style = MaterialTheme.typography.labelSmall)
                                                     is ModelDownloadState.Ready -> {

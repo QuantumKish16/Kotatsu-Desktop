@@ -111,7 +111,7 @@ internal fun HomeScreen(
         ) {
             Column {
                 Text(
-                    text = "Welcome back",
+                    text = t("Welcome back"),
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -158,7 +158,7 @@ internal fun HomeScreen(
                 ) {
                     Icon(Icons.Rounded.Explore, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Browse")
+                    Text(t("Browse"))
                 }
                 FilledTonalButton(
                     onClick = { showCustomizeDialog = true },
@@ -166,7 +166,7 @@ internal fun HomeScreen(
                 ) {
                     Icon(Icons.Rounded.Tune, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Customize")
+                    Text(t("Customize"))
                 }
             }
         }
@@ -368,7 +368,7 @@ internal fun HomeScreen(
                     "POPULAR_MANGA" -> {
                         item(key = "POPULAR_MANGA") {
                             HomeSectionHeader(
-                                title = "Popular Manga",
+                                title = t("Popular Manga"),
                                 subtitle = popularSource?.let { "From ${it.title}" }
                             ) { onNavigateTab(AppTab.BROWSE) }
                             Spacer(Modifier.height(10.dp))
@@ -376,7 +376,7 @@ internal fun HomeScreen(
                                 popularLoading -> {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                                        Text("Loading popular titles...", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(t("Loading popular titles..."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                 }
                                 popularError != null -> {
@@ -552,7 +552,7 @@ internal fun HomeScreen(
                                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Icon(Icons.Rounded.BarChart, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
                                         Column {
-                                            Text("Reading Statistics", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                            Text(t("Reading Statistics"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                             Text(
                                                 "${favoritesList.size} Library Titles • ${historyList.size} Series Read • $totalChaptersRead Chapters Completed",
                                                 style = MaterialTheme.typography.bodySmall,
@@ -561,7 +561,7 @@ internal fun HomeScreen(
                                         }
                                     }
                                     TextButton(onClick = { onNavigateTab(AppTab.STATISTICS) }) {
-                                        Text("View Details")
+                                        Text(t("View Details"))
                                     }
                                 }
                             }
@@ -575,7 +575,7 @@ internal fun HomeScreen(
     if (showCustomizeDialog) {
         AlertDialog(
             onDismissRequest = { showCustomizeDialog = false },
-            title = { Text("Customize Home Dashboard", fontWeight = FontWeight.SemiBold) },
+            title = { Text(t("Customize Home Dashboard"), fontWeight = FontWeight.SemiBold) },
             text = {
                 LazyColumn(
                     modifier = Modifier.heightIn(max = 420.dp),
@@ -621,7 +621,7 @@ internal fun HomeScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = { showCustomizeDialog = false }) { Text("Done") }
+                Button(onClick = { showCustomizeDialog = false }) { Text(t("Done")) }
             }
         )
     }
@@ -644,7 +644,7 @@ private fun HomeSectionHeader(
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        TextButton(onClick = onSeeAll) { Text("See all") }
+        TextButton(onClick = onSeeAll) { Text(t("See all")) }
     }
 }
 

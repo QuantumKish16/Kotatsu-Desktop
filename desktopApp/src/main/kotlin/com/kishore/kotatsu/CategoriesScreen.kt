@@ -74,7 +74,7 @@ internal fun CategoriesScreen(
             ) {
                 Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Create")
+                Text(t("Create"))
             }
         }
 
@@ -173,10 +173,10 @@ internal fun CategoriesScreen(
                         onDataChanged()
                         renamingCategory = null
                     }
-                ) { Text("Save") }
+                ) { Text(t("Save")) }
             },
             dismissButton = {
-                TextButton(onClick = { renamingCategory = null }) { Text("Cancel") }
+                TextButton(onClick = { renamingCategory = null }) { Text(t("Cancel")) }
             }
         )
     }
@@ -198,7 +198,7 @@ internal fun CategoriesScreen(
                 ) { Text("Delete") }
             },
             dismissButton = {
-                TextButton(onClick = { deletingCategory = null }) { Text("Cancel") }
+                TextButton(onClick = { deletingCategory = null }) { Text(t("Cancel")) }
             }
         )
     }

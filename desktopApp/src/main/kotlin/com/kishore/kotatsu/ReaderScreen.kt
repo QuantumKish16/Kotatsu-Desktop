@@ -2315,7 +2315,7 @@ private fun ReaderDialogs(
                     enabled = !isDownloading,
                     onClick = onDismissPanelModelDownloadDialog
                 ) {
-                    Text("Cancel")
+                    Text(t("Cancel"))
                 }
             }
         )

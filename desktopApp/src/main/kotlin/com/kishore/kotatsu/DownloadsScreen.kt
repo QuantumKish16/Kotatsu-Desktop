@@ -226,7 +226,7 @@ fun DownloadsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(msg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
-                    TextButton(onClick = { actionBanner = null }) { Text("Dismiss") }
+                    TextButton(onClick = { actionBanner = null }) { Text(t("Dismiss")) }
                 }
             }
         }
@@ -378,7 +378,7 @@ fun DownloadsScreen(
                                         },
                                         modifier = Modifier.weight(1f)
                                     ) {
-                                        Text("Cancel")
+                                        Text(t("Cancel"))
                                     }
                                 }
                             } else {
@@ -397,7 +397,7 @@ fun DownloadsScreen(
                                             refreshTick++
                                         }
                                     ) {
-                                        Text("Dismiss")
+                                        Text(t("Dismiss"))
                                     }
                                 }
                             }
@@ -436,7 +436,7 @@ fun DownloadsScreen(
                         }
                         DropdownMenuItem(
                             leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null) },
-                            text = { Text("Open Manga") },
+                            text = { Text(t("Open Manga")) },
                             onClick = {
                                 showMenu = false
                                 onOpenMangaById(task.mangaId)
@@ -537,7 +537,7 @@ fun DownloadsScreen(
                     ) {
                         DropdownMenuItem(
                             leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null) },
-                            text = { Text("Open Manga") },
+                            text = { Text(t("Open Manga")) },
                             onClick = {
                                 showMenu = false
                                 onOpenMangaById(summary.mangaId)

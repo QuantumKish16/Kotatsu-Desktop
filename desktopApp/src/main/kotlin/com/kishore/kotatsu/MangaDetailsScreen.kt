@@ -1030,7 +1030,7 @@ fun MangaDetailsScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showTrackDialog = false }) { Text("Done") }
+                TextButton(onClick = { showTrackDialog = false }) { Text(t("Done")) }
             }
         )
     }

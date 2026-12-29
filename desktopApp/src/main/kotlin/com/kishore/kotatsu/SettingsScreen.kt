@@ -241,7 +241,7 @@ private fun <T> SingleChoicePreferenceDialog(
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text(t("Cancel")) }
         }
     )
 }
@@ -425,7 +425,7 @@ fun SettingsScreen(
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = "Theme & Visuals",
+                                text = t("Theme & Visuals"),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -449,14 +449,14 @@ fun SettingsScreen(
                             }
                             PreferenceClickRow(
                                 icon = Icons.Rounded.Palette,
-                                title = "App theme",
+                                title = t("App theme"),
                                 subtitle = currentThemeLabel,
                                 onClick = { showThemeDialog = true }
                             )
                             if (appSettings.appThemeMode == AppThemeMode.CUSTOM.name) {
                                 PreferenceClickRow(
                                     icon = Icons.Rounded.Tune,
-                                    title = "Custom theme studio",
+                                    title = t("Custom theme studio"),
                                     subtitle = "Edit primary, secondary, background & card RGB colors",
                                     onClick = { showCustomThemeDialog = true }
                                 )
@@ -464,7 +464,7 @@ fun SettingsScreen(
                             var showAnimationsDialog by remember { mutableStateOf(false) }
                             PreferenceClickRow(
                                 icon = Icons.Rounded.Animation,
-                                title = "Animations",
+                                title = t("Animations"),
                                 subtitle = "Choose which animations and transitions are on",
                                 onClick = { showAnimationsDialog = true }
                             )
@@ -473,7 +473,7 @@ fun SettingsScreen(
                             }
                             PreferenceSwitchRow(
                                 icon = Icons.Rounded.AcUnit,
-                                title = "Falling snow overlay",
+                                title = t("Falling snow overlay"),
                                 subtitle = "Snowflakes on library screens, shown only from 1 December to 5 January",
                                 checked = appSettings.christmasSnowEnabled,
                                 onCheckedChange = { onSettingsChanged(appSettings.copy(christmasSnowEnabled = it)) }
@@ -481,7 +481,7 @@ fun SettingsScreen(
 
                             PreferenceSwitchRow(
                                 icon = Icons.Rounded.SwapVert,
-                                title = "Smooth mouse-wheel scrolling",
+                                title = t("Smooth mouse-wheel scrolling"),
                                 subtitle = "Fluid spring-animated scrolling across library, search, and settings",
                                 checked = appSettings.smoothScrollEnabled,
                                 onCheckedChange = { onSettingsChanged(appSettings.copy(smoothScrollEnabled = it)) }
@@ -525,7 +525,7 @@ fun SettingsScreen(
                             )
                             PreferenceSwitchRow(
                                 icon = Icons.Rounded.Block,
-                                title = "Hide NSFW / adult content",
+                                title = t("Hide NSFW / adult content"),
                                 subtitle = "Filter out adult sources and NSFW-tagged titles",
                                 checked = appSettings.hideNsfw,
                                 onCheckedChange = { onSettingsChanged(appSettings.copy(hideNsfw = it)) }
@@ -535,7 +535,7 @@ fun SettingsScreen(
 
                     if (showThemeDialog) {
                         SingleChoicePreferenceDialog(
-                            title = "App theme",
+                            title = t("App theme"),
                             options = visibleThemes.map { it.name to it.label },
                             selectedValue = appSettings.appThemeMode,
                             onSelect = { selectedName ->
@@ -781,7 +781,7 @@ fun SettingsScreen(
                                         Text("Reset Default")
                                     }
                                     Button(onClick = { showCustomThemeDialog = false }) {
-                                        Text("Done")
+                                        Text(t("Done"))
                                     }
                                 }
                             }
@@ -899,7 +899,7 @@ fun SettingsScreen(
                                         Text("Reset")
                                     }
                                     Button(onClick = { showScrollTuningDialog = false }) {
-                                        Text("Done")
+                                        Text(t("Done"))
                                     }
                                 }
                             }
@@ -1406,7 +1406,7 @@ fun SettingsScreen(
                             },
                             confirmButton = {},
                             dismissButton = {
-                                TextButton(onClick = { showPanelModelDialog = false }) { Text("Cancel") }
+                                TextButton(onClick = { showPanelModelDialog = false }) { Text(t("Cancel")) }
                             }
                         )
                     }
@@ -1524,7 +1524,7 @@ fun SettingsScreen(
                                 TextButton(
                                     enabled = !isImportingCustomModel,
                                     onClick = { pendingImportFile = null }
-                                ) { Text("Cancel") }
+                                ) { Text(t("Cancel")) }
                             }
                         )
                     }
@@ -1759,7 +1759,7 @@ fun SettingsScreen(
                                 }
                             },
                             dismissButton = {
-                                TextButton(enabled = !isSyncBusy, onClick = { showKotatsuLoginDialog = false }) { Text("Cancel") }
+                                TextButton(enabled = !isSyncBusy, onClick = { showKotatsuLoginDialog = false }) { Text(t("Cancel")) }
                             }
                         )
                     }
@@ -1828,7 +1828,7 @@ fun SettingsScreen(
                                             }
                                         ) { Text("Disconnect", color = MaterialTheme.colorScheme.error) }
                                     }
-                                    TextButton(enabled = !isVerifying, onClick = { showAniListDialog = false }) { Text("Cancel") }
+                                    TextButton(enabled = !isVerifying, onClick = { showAniListDialog = false }) { Text(t("Cancel")) }
                                 }
                             }
                         )
@@ -1916,7 +1916,7 @@ fun SettingsScreen(
                                             }
                                         ) { Text("Disconnect", color = MaterialTheme.colorScheme.error) }
                                     }
-                                    TextButton(enabled = !isVerifying, onClick = { showMangaBakaDialog = false }) { Text("Cancel") }
+                                    TextButton(enabled = !isVerifying, onClick = { showMangaBakaDialog = false }) { Text(t("Cancel")) }
                                 }
                             }
                         )
@@ -2879,11 +2879,11 @@ fun SettingsScreen(
                                         onSettingsChanged(appSettings.copy(customImageProxyUrl = customUrlInput.trim()))
                                         statusMessage = "Custom image proxy saved!"
                                         showImgProxyDialog = false
-                                    }) { Text("Save") }
+                                    }) { Text(t("Save")) }
                                 }
                             },
                             dismissButton = {
-                                TextButton(onClick = { showImgProxyDialog = false }) { Text("Cancel") }
+                                TextButton(onClick = { showImgProxyDialog = false }) { Text(t("Cancel")) }
                             }
                         )
                     }
@@ -2934,10 +2934,10 @@ fun SettingsScreen(
                                     )
                                     statusMessage = "Proxy settings saved!"
                                     showProxyConfigDialog = false
-                                }) { Text("Save") }
+                                }) { Text(t("Save")) }
                             },
                             dismissButton = {
-                                TextButton(onClick = { showProxyConfigDialog = false }) { Text("Cancel") }
+                                TextButton(onClick = { showProxyConfigDialog = false }) { Text(t("Cancel")) }
                             }
                         )
                     }
@@ -2961,10 +2961,10 @@ fun SettingsScreen(
                                     onSettingsChanged(appSettings.copy(mangadexClearanceCookie = cookieInput.trim()))
                                     statusMessage = "Clearance cookie saved!"
                                     showCookieDialog = false
-                                }) { Text("Save") }
+                                }) { Text(t("Save")) }
                             },
                             dismissButton = {
-                                TextButton(onClick = { showCookieDialog = false }) { Text("Cancel") }
+                                TextButton(onClick = { showCookieDialog = false }) { Text(t("Cancel")) }
                             }
                         )
                     }
@@ -3091,7 +3091,7 @@ fun SettingsScreen(
                                         ) { Text("Reset") }
                                     },
                                     dismissButton = {
-                                        TextButton(onClick = { showResetConfirm = false }) { Text("Cancel") }
+                                        TextButton(onClick = { showResetConfirm = false }) { Text(t("Cancel")) }
                                     }
                                 )
                             }

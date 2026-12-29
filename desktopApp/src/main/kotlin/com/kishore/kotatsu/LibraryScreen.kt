@@ -222,7 +222,7 @@ fun SavedLibraryScreen(
                             modifier = Modifier.size(16.dp)
                         )
                     },
-                    label = { Text("New Category") }
+                    label = { Text(t("New Category")) }
                 )
             }
         }
@@ -508,12 +508,12 @@ fun SavedLibraryScreen(
             var catName by remember { mutableStateOf("") }
             AlertDialog(
                 onDismissRequest = { showNewCategoryDialog = false },
-                title = { Text("Create Favorites Category", fontWeight = FontWeight.Bold) },
+                title = { Text(t("Create Favorites Category"), fontWeight = FontWeight.Bold) },
                 text = {
                     OutlinedTextField(
                         value = catName,
                         onValueChange = { catName = it },
-                        label = { Text("Category Name (e.g. Reading, Completed)") },
+                        label = { Text(t("Category Name (e.g. Reading, Completed)")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -526,10 +526,10 @@ fun SavedLibraryScreen(
                             cacheRefreshTick++
                             showNewCategoryDialog = false
                         }
-                    ) { Text("Create") }
+                    ) { Text(t("Create")) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showNewCategoryDialog = false }) { Text("Cancel") }
+                    TextButton(onClick = { showNewCategoryDialog = false }) { Text(t("Cancel")) }
                 }
             )
         }
@@ -569,10 +569,10 @@ fun SavedLibraryScreen(
                         cacheRefreshTick++
                         onDataChanged()
                         assignCategoriesTarget = null
-                    }) { Text("Save") }
+                    }) { Text(t("Save")) }
                 },
                 dismissButton = {
-                    TextButton(onClick = { assignCategoriesTarget = null }) { Text("Cancel") }
+                    TextButton(onClick = { assignCategoriesTarget = null }) { Text(t("Cancel")) }
                 }
             )
         }
@@ -599,7 +599,7 @@ internal fun FavoriteItemContextMenu(
     ) {
         DropdownMenuItem(
             leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null) },
-            text = { Text("Open Manga") },
+            text = { Text(t("Open Manga")) },
             onClick = {
                 onDismiss()
                 onOpen()
@@ -608,7 +608,7 @@ internal fun FavoriteItemContextMenu(
         if (!cover.isNullOrBlank()) {
             DropdownMenuItem(
                 leadingIcon = { Icon(Icons.Rounded.Image, contentDescription = null) },
-                text = { Text("View Cover Image") },
+                text = { Text(t("View Cover Image")) },
                 onClick = {
                     onDismiss()
                     onViewCover()
@@ -617,7 +617,7 @@ internal fun FavoriteItemContextMenu(
         }
         DropdownMenuItem(
             leadingIcon = { Icon(Icons.Rounded.DoneAll, contentDescription = null) },
-            text = { Text("Clear NEW Badge") },
+            text = { Text(t("Clear NEW Badge")) },
             onClick = {
                 userStore.clearNewChaptersBadge(saved.id)
                 onDataChanged()
@@ -643,7 +643,7 @@ internal fun FavoriteItemContextMenu(
         )
         DropdownMenuItem(
             leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Label, contentDescription = null) },
-            text = { Text("Assign Categories") },
+            text = { Text(t("Assign Categories")) },
             onClick = {
                 onDismiss()
                 onManageCategories()
@@ -655,7 +655,7 @@ internal fun FavoriteItemContextMenu(
             Icon(
                 Icons.Rounded.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error
             )
-        }, text = { Text("Remove from Favorites", color = MaterialTheme.colorScheme.error) }, onClick = {
+        }, text = { Text(t("Remove from Favorites"), color = MaterialTheme.colorScheme.error) }, onClick = {
             userStore.removeFavorite(saved.id)
             onDataChanged()
             onDismiss()

@@ -430,7 +430,7 @@ internal fun ReaderOptionsSheetDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Done") }
+            TextButton(onClick = onDismiss) { Text(t("Done")) }
         }
     )
 }
@@ -451,7 +451,7 @@ internal fun ColorCorrectionDialog(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("Color correction", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Button(onClick = onDismiss) { Text("Done") }
+                Button(onClick = onDismiss) { Text(t("Done")) }
             }
         },
         text = {

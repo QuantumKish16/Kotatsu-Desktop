@@ -390,6 +390,7 @@ fun main(args: Array<String>) {
             }
             val uiLanguage = runCatching { AppLanguage.valueOf(appSettings.uiLanguageName) }
                 .getOrDefault(AppLanguage.ENGLISH)
+            SideEffect { currentLanguage = uiLanguage }
             CompositionLocalProvider(LocalAppLanguage provides uiLanguage) {
             MaterialTheme(
                 colorScheme = resolveColorScheme(activeThemeMode, appSettings)

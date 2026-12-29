@@ -143,7 +143,7 @@ fun UpdatesFeedScreen(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Column {
-                Text("Chapter Updates", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(t("Chapter Updates"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text(
                     text = "${feedItems.size} updated series in feed",
                     style = MaterialTheme.typography.bodySmall,
@@ -173,7 +173,7 @@ fun UpdatesFeedScreen(
                     ) {
                         DropdownMenuItem(
                             leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null) },
-                            text = { Text("Check for Feeds") },
+                            text = { Text(t("Check for Feeds")) },
                             enabled = !isCheckingFeeds,
                             onClick = {
                                 feedMenuExpanded = false
@@ -189,7 +189,7 @@ fun UpdatesFeedScreen(
                                     tint = MaterialTheme.colorScheme.error
                                 )
                             },
-                            text = { Text("Clear All Updates", color = MaterialTheme.colorScheme.error) },
+                            text = { Text(t("Clear All Updates"), color = MaterialTheme.colorScheme.error) },
                             enabled = feedItems.isNotEmpty(),
                             onClick = {
                                 userStore.clearAllUpdateFeed()
@@ -225,7 +225,7 @@ fun UpdatesFeedScreen(
                         tint = MaterialTheme.colorScheme.secondary,
                         modifier = Modifier.size(48.dp)
                     )
-                    Text("No new chapter updates yet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(t("No new chapter updates yet"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(
                         "Click 'Check for Feeds' above or enable background checks in Settings → Updates.",
                         style = MaterialTheme.typography.bodySmall,

@@ -40,7 +40,7 @@ fun AnimationsDialog(
     val anyOn = animationOptions.any { it.isOn(settings) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Animations") },
+        title = { Text(t("Animations")) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 animationOptions.forEach { option ->
@@ -59,7 +59,7 @@ fun AnimationsDialog(
                 }
             }
         },
-        confirmButton = { Button(onClick = onDismiss) { Text("Done") } },
+        confirmButton = { Button(onClick = onDismiss) { Text(t("Done")) } },
         dismissButton = {
             TextButton(onClick = {
                 onSettingsChanged(animationOptions.fold(settings) { s, o -> o.set(s, !anyOn) })

@@ -676,7 +676,7 @@ fun MangaSearchScreen(
                     ) {
                         DropdownMenuItem(
                             leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, null) },
-                            text = { Text("Open Manga") },
+                            text = { Text(t("Open Manga")) },
                             onClick = {
                                 showContextMenu = false
                                 if (currentSource != null) onMangaClick(manga, currentSource)
@@ -686,7 +686,7 @@ fun MangaSearchScreen(
                         if (!coverToView.isNullOrBlank()) {
                             DropdownMenuItem(
                                 leadingIcon = { Icon(Icons.Rounded.Image, null) },
-                                text = { Text("View Cover Image") },
+                                text = { Text(t("View Cover Image")) },
                                 onClick = {
                                     showContextMenu = false
                                     previewImage = PreviewImageItem(manga.title, coverToView, manga.publicUrl)
@@ -772,7 +772,7 @@ fun MangaSearchScreen(
             },
             confirmButton = {},
             dismissButton = {
-                TextButton(onClick = { showSearchLangDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { showSearchLangDialog = false }) { Text(t("Cancel")) }
             }
         )
     }

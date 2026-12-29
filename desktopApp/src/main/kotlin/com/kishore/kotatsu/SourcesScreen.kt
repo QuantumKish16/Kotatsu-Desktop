@@ -215,7 +215,7 @@ internal fun SourcesScreen(
                             onClick = { onOpenSource(source) },
                             shape = RoundedCornerShape(8.dp)
                         ) {
-                            Text("Browse")
+                            Text(t("Browse"))
                         }
 
                         OvershootSwitch(
