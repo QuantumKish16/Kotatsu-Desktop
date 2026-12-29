@@ -1,5 +1,7 @@
 package com.kishore.kotatsu
 
+import kotlinx.coroutines.sync.Mutex
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.SharedTransitionLayout
@@ -401,31 +403,33 @@ fun KotatsuApp(
                 }
         }
     }
-    LaunchedEffect(
-        appSettings.kotatsuSyncEnabled,
-        appSettings.kotatsuSyncToken,
-        appSettings.kotatsuSyncIntervalHours
-    ) {
-        if (!appSettings.kotatsuSyncEnabled || appSettings.kotatsuSyncToken.isBlank()) return@LaunchedEffect
-        val intervalMs = appSettings.kotatsuSyncIntervalHours.coerceAtLeast(1) * 3_600_000L
-        while (true) {
-            val current = userStore.getSettings()
-            val now = System.currentTimeMillis()
-            if (now - current.lastKotatsuSyncMillis >= intervalMs) {
-                KotatsuSyncClient.syncAll(
-                    appSettings = current,
-                    userStore = userStore,
-                    onSettingsUpdated = onSettingsChanged
-                ).onSuccess { refreshUserData() }
-            }
-            delay((15 * 60_000L).milliseconds)
-        }
-    }
-
     var lockedSource by remember { mutableStateOf<MangaParserSource?>(null) }
     var selectedMangaPair by remember { mutableStateOf<Pair<Manga, MangaParserSource>?>(null) }
     var readerState by remember { mutableStateOf<Triple<Manga, List<MangaChapter>, Int>?>(null) }
     var initialReaderPage by remember { mutableStateOf(0) }
+
+    // Sync on startup, window focus change, reader open/close, and every 5 minutes
+    val syncScope = rememberCoroutineScope()
+    val syncMutex = remember { Mutex() }
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    val isReading = readerState != null
+    LaunchedEffect(appSettings.kotatsuSyncEnabled, appSettings.kotatsuSyncToken, windowFocused, isReading) {
+        if (!appSettings.kotatsuSyncEnabled || appSettings.kotatsuSyncToken.isBlank()) return@LaunchedEffect
+        while (true) {
+            // Separate scope, so a focus change doesn't cancel a sync halfway
+            syncScope.launch {
+                if (!syncMutex.tryLock()) return@launch
+                try {
+                    KotatsuSyncClient.syncAll(userStore.getSettings(), userStore, onSettingsChanged)
+                        .onSuccess { refreshUserData() }
+                        .onFailure { println("AUTO SYNC FAILED: ${it.message}") }
+                } finally {
+                    syncMutex.unlock()
+                }
+            }
+            delay(300_000L)
+        }
+    }
 
     val currentReader = readerState
     val currentPair = selectedMangaPair
