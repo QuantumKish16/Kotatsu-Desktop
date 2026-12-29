@@ -1,14 +1,27 @@
-# Kotatsu Desktop v0.4.8 – Windows Release Notes
+# Kotatsu Desktop v0.4.9 – Release Notes
 
-## Overview
-- **Branding & Identity**: Rebranded visible desktop branding, taskbar/tray titles, splash screen, shortcuts, and Windows Apps & Features metadata to **Kotatsu Desktop** while keeping `%USERPROFILE%\.kotatsu-desktop` and MSI `UpgradeCode` compatibility intact.
-- **About & Upstream Attribution**: Added a complete offline **About Kotatsu Desktop** screen crediting the upstream **Kotatsu-Redo** project (`https://github.com/Kotatsu-Redo/Kotatsu-Redo`), verified contributors, open-source libraries, and the fork repository (`https://github.com/QuantumKish16/Kotatsu-Desktop`).
-- **AI Manga Colorization (ONNX Runtime)**: Supports optional local CPU/DirectML ONNX colorization models across 3 resource tiers, 8 visual color styles, reference color palette hints, before/after comparison slider/side-by-side preview, cached output toggles, and colorized chapter `.cbz` export.
-- **Advanced Desktop Reader & Panel View**: Supports Single Page, Double-Page Spread, Webtoon/Vertical Scroll (with rotation & orientation controls), Horizontal Strip, and AI-assisted Panel View with RTL/LTR reading order and manual boundary overlay.
-- **Windows Integration & Installer**: Working `0.4.7 → 0.4.8` MSI upgrades with downgrade protection (`JpPreventDowngrading`), shared Back/`Backspace`/`Alt+Left`/`Escape` debounced navigation, multi-resolution `.ico` assets, and standalone Portable ZIP builds.
+A minor update focused on sync, reading comfort and performance.
 
-## Build & Installation
-- **Run from source**: `.\gradlew :desktopApp:run`
-- **Run tests**: `.\gradlew :shared:jvmTest`
-- **Build Portable Windows App**: `.\gradlew :desktopApp:createDistributable` (output in `desktopApp/build/compose/releases/main/app/KotatsuDesktop`)
-- **Build Windows MSI Installer** *(requires WiX Toolset 3.x)*: `.\gradlew :desktopApp:packageMsi` (output in `desktopApp/build/compose/releases/main/msi`)
+## New
+- **App language setting** with Tamil for navigation and several screens. Untranslated text stays in English.
+- **Auto reader mode**: new titles open in single page for manga and webtoon mode for manhua, manhwa and webtoons.
+- **Animations**: cover transitions, tab fade and rise, animated list changes, expandable synopsis and cover hover zoom, with a settings popup.
+- **Click behaviour option**: choose between resuming reading and opening details.
+- **Retry** for failed pages and chapters in the reader.
+
+## Improved
+- Sync now runs when your history or library changes, on reader open and close, and when you return to the app.
+- The next chapter preloads as you near the end of the current one.
+- Smoother scrolling, lower CPU usage and a faster-feeling launch.
+- The sidebar starts folded.
+- AI model downloads are more robust.
+- Updated manga source parsers.
+- Snow now appears only during the Christmas season.
+
+## Fixed
+- The new-chapter badge clears after you read the latest chapter.
+- AVIF covers load, with a fallback when a large cover fails.
+- Start screen and restore from tray.
+- The Pause button no longer reverts during a model download.
+
+**Full changelog**: https://github.com/QuantumKish16/Kotatsu-Desktop/compare/v0.4.8...v0.4.9
