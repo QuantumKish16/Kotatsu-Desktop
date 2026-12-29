@@ -752,7 +752,7 @@ fun KotatsuApp(
                                     }
                                     if (!isCollapsed) {
                                         Text(
-                                            text = label,
+                                            text = tr(label, LocalAppLanguage.current),
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                             color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
@@ -801,7 +801,7 @@ fun KotatsuApp(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = activeTab.title,
+                                text = tr(activeTab.title, LocalAppLanguage.current),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.widthIn(min = 90.dp)

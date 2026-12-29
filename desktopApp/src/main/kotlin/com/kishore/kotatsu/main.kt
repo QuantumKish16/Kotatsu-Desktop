@@ -388,6 +388,9 @@ fun main(args: Array<String>) {
                 runCatching { AppThemeMode.valueOf(appSettings.appThemeMode) }
                     .getOrDefault(if (appSettings.darkTheme) AppThemeMode.DARK else AppThemeMode.LIGHT)
             }
+            val uiLanguage = runCatching { AppLanguage.valueOf(appSettings.uiLanguageName) }
+                .getOrDefault(AppLanguage.ENGLISH)
+            CompositionLocalProvider(LocalAppLanguage provides uiLanguage) {
             MaterialTheme(
                 colorScheme = resolveColorScheme(activeThemeMode, appSettings)
             ) {
@@ -824,6 +827,7 @@ fun main(args: Array<String>) {
                     )
                 }
 
+            }
             }
         }
 

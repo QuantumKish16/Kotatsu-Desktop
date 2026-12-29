@@ -430,6 +430,23 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
+                            var showLanguageDialog by remember { mutableStateOf(false) }
+                            val language = LocalAppLanguage.current
+                            PreferenceClickRow(
+                                icon = Icons.Rounded.Language,
+                                title = tr("App language", language),
+                                subtitle = language.label,
+                                onClick = { showLanguageDialog = true }
+                            )
+                            if (showLanguageDialog) {
+                                SingleChoicePreferenceDialog(
+                                    title = tr("App language", language),
+                                    options = AppLanguage.entries.map { it.name to it.label },
+                                    selectedValue = appSettings.uiLanguageName,
+                                    onSelect = { onSettingsChanged(appSettings.copy(uiLanguageName = it)) },
+                                    onDismiss = { showLanguageDialog = false }
+                                )
+                            }
                             PreferenceClickRow(
                                 icon = Icons.Rounded.Palette,
                                 title = "App theme",

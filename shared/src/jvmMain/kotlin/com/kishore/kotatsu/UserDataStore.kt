@@ -201,6 +201,7 @@ data class AppSettings(
     val autoCheckUpdatesEnabled: Boolean = true,
     val updateCheckIntervalHours: Int = 6,
     val notifyOnNewChapters: Boolean = true,
+    val uiLanguageName: String = "ENGLISH",
     val lastAutoUpdateCheckMillis: Long = 0L,
     val checkAppUpdatesOnStartup: Boolean = true,
     val skippedAppVersion: String = "",
