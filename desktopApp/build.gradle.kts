@@ -58,7 +58,7 @@ tasks.withType<Jar> {
 compose.desktop {
     application {
         mainClass = "com.kishore.kotatsu.MainKt"
-        jvmArgs($$"-splash:$APPDIR/resources/common/splash.png")
+        jvmArgs($$"-splash:$APPDIR/resources/splash.png")
 
         buildTypes.release.proguard {
             isEnabled.set(true)
@@ -77,7 +77,7 @@ compose.desktop {
                 TargetFormat.Rpm
             )
             packageName = "KotatsuDesktop"
-            packageVersion = "0.4.8"
+            packageVersion = "0.4.9"
 
             modules(
                 "java.base",
@@ -87,7 +87,7 @@ compose.desktop {
                 "java.xml",
                 "jdk.crypto.ec",
                 "jdk.unsupported",
-                "jdk.zipfs"
+                "jdk.zipfs",
             )
             windows {
                 iconFile.set(project.file("src/main/resources/app_icon.ico"))
