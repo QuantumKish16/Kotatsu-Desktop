@@ -25,7 +25,7 @@ data class AppReleaseInfo(
 )
 
 object AppUpdateChecker {
-    const val CURRENT_VERSION = "0.4.9"
+    const val CURRENT_VERSION = "0.4.8"
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -188,29 +188,49 @@ object AppUpdateChecker {
             onProgress(1f, "Launching installer...")
 
             if (os.contains("win")) {
-                val localAppData = System.getenv("LOCALAPPDATA") ?: "${System.getProperty("user.home")}\\AppData\\Local"
-                val programFiles = System.getenv("ProgramFiles") ?: "C:\\Program Files"
-                val exeCandidates = listOf(
-                    "$programFiles\\KotatsuDesktop\\KotatsuDesktop.exe",
-                    "$localAppData\\KotatsuDesktop\\KotatsuDesktop.exe"
-                )
-                val exePath = exeCandidates.firstOrNull { File(it).exists() }
-                    ?: "$programFiles\\KotatsuDesktop\\KotatsuDesktop.exe"
-
-                val scriptFile = File(tempDir, "apply_update.bat")
-                scriptFile.writeText(
-                    """
-                    @echo off
-                    timeout /t 2 /nobreak > nul
-                    taskkill /F /IM KotatsuDesktop.exe > nul 2>&1
-                    timeout /t 1 /nobreak > nul
-                    msiexec /i "${targetFile.absolutePath}" /passive /norestart
-                    if exist "$exePath" start "" "$exePath"
-                    """.trimIndent()
-                )
-                ProcessBuilder("cmd.exe", "/c", "start", "/min", "", scriptFile.absolutePath).start()
+                launchWindowsInstaller(targetFile, tempDir)
             }
             true
         }
+    }
+
+    /**
+     * Starts a hidden script that waits for this app to exit, installs the MSI and reopens the app.
+     * Steps are logged to update.log in the same folder.
+     */
+    private fun launchWindowsInstaller(msi: File, workDir: File) {
+        // The path of the running launcher, so custom install folders also reopen correctly.
+        val exe = ProcessHandle.current().info().command().orElse("")
+        fun quoted(value: String) = "'" + value.replace("'", "''") + "'"
+        val log = File(workDir, "update.log")
+        val msiLog = File(workDir, "msi.log")
+
+        val script = File(workDir, "apply_update.ps1")
+        val body = """
+            ${'$'}log = ${quoted(log.absolutePath)}
+            function Log(${'$'}message) { Add-Content -LiteralPath ${'$'}log -Value "${'$'}(Get-Date -Format s) ${'$'}message" }
+            Log 'Waiting for the app to close'
+            Wait-Process -Id ${ProcessHandle.current().pid()} -Timeout 15 -ErrorAction SilentlyContinue
+            Get-Process -Name KotatsuDesktop -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep -Seconds 1
+            Log 'Starting installer'
+            ${'$'}msiArgs = '/i "{0}" /passive /norestart /L*v "{1}"' -f ${quoted(msi.absolutePath)}, ${quoted(msiLog.absolutePath)}
+            ${'$'}result = Start-Process msiexec.exe -ArgumentList ${'$'}msiArgs -Wait -PassThru
+            Log "Installer exit code ${'$'}(${'$'}result.ExitCode)"
+            ${'$'}exe = ${quoted(exe)}
+            if (${'$'}exe -and (Test-Path -LiteralPath ${'$'}exe)) { Start-Process -FilePath ${'$'}exe }
+        """.trimIndent()
+        // The BOM lets Windows PowerShell read non-English user names correctly.
+        script.writeText("\uFEFF$body")
+
+        ProcessBuilder(
+            "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+            "-WindowStyle", "Hidden", "-File", script.absolutePath
+        )
+            // Keeps the install folder from being held open as the working directory.
+            .directory(workDir)
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            .start()
     }
 }
