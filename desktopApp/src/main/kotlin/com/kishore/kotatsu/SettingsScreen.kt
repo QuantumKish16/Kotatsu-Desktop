@@ -3505,7 +3505,7 @@ fun SettingsScreen(
                             title = { Text("${update.title} (${update.versionTag})") },
                             text = {
                                 Column(modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
-                                    Text(update.changelog.ifBlank { "Bug fixes and improvements." }, style = MaterialTheme.typography.bodySmall)
+                                    ReleaseNotes(update.changelog.ifBlank { "Bug fixes and improvements." })
                                 }
                             },
                             confirmButton = {

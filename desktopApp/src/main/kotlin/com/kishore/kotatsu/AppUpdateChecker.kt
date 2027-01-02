@@ -49,6 +49,26 @@ object AppUpdateChecker {
         }
     }
 
+    /** Release notes of the installed version, for the What's New popup. */
+    suspend fun fetchCurrentReleaseNotes(): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = latestReleaseUrl.newBuilder()
+                .removePathSegment(latestReleaseUrl.pathSize - 1)
+                .addPathSegments("tags/v$CURRENT_VERSION")
+                .build()
+            val request = Request.Builder()
+                .url(url)
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "Kotatsu-Desktop/$CURRENT_VERSION")
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) error("GitHub API HTTP ${response.code}")
+                json.parseToJsonElement(response.body?.string().orEmpty())
+                    .jsonObject["body"]?.jsonPrimitive?.content.orEmpty()
+            }
+        }
+    }
+
     suspend fun checkForUpdate(currentVersion: String = CURRENT_VERSION): Result<AppReleaseInfo?> =
         withContext(Dispatchers.IO) {
             runCatching {

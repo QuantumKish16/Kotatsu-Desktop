@@ -205,6 +205,7 @@ data class AppSettings(
     val lastAutoUpdateCheckMillis: Long = 0L,
     val checkAppUpdatesOnStartup: Boolean = true,
     val skippedAppVersion: String = "",
+    val lastWhatsNewVersion: String = "",
     val anilistAccessToken: String = "",
     val mangabakaAccessToken: String = "",
     val mangabakaRefreshToken: String = "",

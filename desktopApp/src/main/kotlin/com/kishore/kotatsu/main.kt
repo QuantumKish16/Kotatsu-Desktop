@@ -317,6 +317,29 @@ fun main(args: Array<String>) {
             var updateInstallStatus by remember { mutableStateOf("") }
             val appUpdateScope = rememberCoroutineScope()
 
+            var whatsNewNotes by remember { mutableStateOf<String?>(null) }
+            fun markWhatsNewSeen() {
+                val store = userStore ?: return
+                val updated = store.getSettings().copy(lastWhatsNewVersion = AppUpdateChecker.CURRENT_VERSION)
+                store.updateSettings(updated)
+                appSettings = updated
+                whatsNewNotes = null
+            }
+            LaunchedEffect(userStore) {
+                val store = userStore ?: return@LaunchedEffect
+                val seen = store.getSettings().lastWhatsNewVersion
+                if (seen == AppUpdateChecker.CURRENT_VERSION) return@LaunchedEffect
+                // A fresh install has nothing "new" to show
+                if (seen.isEmpty() && store.getHistory().isEmpty() && store.getFavorites().isEmpty()) {
+                    markWhatsNewSeen()
+                } else {
+                    // If offline, it stays unseen and is tried again next start
+                    AppUpdateChecker.fetchCurrentReleaseNotes().onSuccess {
+                        if (it.isBlank()) markWhatsNewSeen() else whatsNewNotes = it
+                    }
+                }
+            }
+
             LaunchedEffect(windowState.size, windowState.position, isBorderlessFullscreen) {
                 if (!isBorderlessFullscreen && userStore != null) {
                     delay(600L)
@@ -773,6 +796,9 @@ fun main(args: Array<String>) {
                         ChristmasSnowOverlay()
                     }
                 }
+                whatsNewNotes?.let { notes ->
+                    WhatsNewDialog(notes, onDismiss = { markWhatsNewSeen() })
+                }
                 availableAppUpdate?.takeIf { showAppUpdateDialog }?.let { update ->
                     AlertDialog(
                         onDismissRequest = { showAppUpdateDialog = false },
@@ -794,10 +820,7 @@ fun main(args: Array<String>) {
                                     .verticalScroll(rememberScrollState()),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(
-                                    text = update.changelog.ifBlank { "Bug fixes and performance improvements." },
-                                    style = MaterialTheme.typography.bodySmall
-                                )
+                                ReleaseNotes(update.changelog.ifBlank { "Bug fixes and performance improvements." })
                             }
                         },
                         confirmButton = {
