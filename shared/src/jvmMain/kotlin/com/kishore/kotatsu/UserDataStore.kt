@@ -449,6 +449,7 @@ class UserDataStore(
 
     fun getSettings(): AppSettings = currentData.settings
 
+    @Synchronized
     fun updateSettings(newSettings: AppSettings) {
         currentData = currentData.copy(settings = newSettings)
         saveToDisk()
@@ -469,55 +470,57 @@ class UserDataStore(
     fun getStoragePath(): String = dataFile.absolutePath
 
     private fun loadFromDisk(): KotatsuBackupData {
-        if (!dataFile.exists()) {
-            val backupFile = File(appDir, "userdata.json.bak")
-            if (backupFile.exists()) {
-                return runCatching { json.decodeFromString<KotatsuBackupData>(backupFile.readText()) }
-                    .getOrDefault(KotatsuBackupData())
-            }
-            return KotatsuBackupData()
+        val backupFile = File(appDir, "userdata.json.bak")
+        readData(dataFile)?.let { return it }
+
+        // Keep the unreadable file for manual recovery instead of overwriting it
+        if (dataFile.exists()) {
+            val copy = File(appDir, "userdata.corrupt-${System.currentTimeMillis()}.json")
+            runCatching { dataFile.copyTo(copy) }.onSuccess { dataFile.delete() }
         }
-        return runCatching {
-            json.decodeFromString<KotatsuBackupData>(dataFile.readText())
-        }.getOrElse {
-            val backupFile = File(appDir, "userdata.json.bak")
-            if (backupFile.exists()) {
-                runCatching { json.decodeFromString<KotatsuBackupData>(backupFile.readText()) }
-                    .getOrDefault(KotatsuBackupData())
-            } else {
-                KotatsuBackupData()
-            }
+
+        val rolling = File(appDir, "backups")
+            .listFiles { f -> f.isFile && f.name.startsWith("kotatsu_auto_") }
+            ?.sortedByDescending { it.lastModified() }
+            .orEmpty()
+        return (listOf(backupFile) + rolling).firstNotNullOfOrNull { readData(it) } ?: KotatsuBackupData()
+    }
+
+    private fun readData(file: File): KotatsuBackupData? =
+        if (!file.exists()) null
+        else runCatching { json.decodeFromString<KotatsuBackupData>(file.readText()) }.getOrNull()
+
+    /** Writes to a temp file, forces it to disk, then swaps it in, so the target is never half-written. */
+    private fun writeSafely(target: File, text: String) {
+        val tmp = File(target.absoluteFile.parentFile, "${target.name}.tmp")
+        java.io.FileOutputStream(tmp).use {
+            it.write(text.toByteArray(Charsets.UTF_8))
+            it.fd.sync()
+        }
+        try {
+            java.nio.file.Files.move(
+                tmp.toPath(),
+                target.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE
+            )
+        } catch (e: java.nio.file.AtomicMoveNotSupportedException) {
+            java.nio.file.Files.move(
+                tmp.toPath(),
+                target.toPath(),
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING
+            )
         }
     }
 
     @Synchronized
     private fun saveToDisk() {
         runCatching {
-            val serialized = json.encodeToString(currentData)
-            val tmpFile = File(appDir, "userdata.json.tmp")
-            val bakFile = File(appDir, "userdata.json.bak")
-            tmpFile.writeText(serialized)
             if (dataFile.exists()) {
-                runCatching { dataFile.copyTo(bakFile, overwrite = true) }
+                runCatching { dataFile.copyTo(File(appDir, "userdata.json.bak"), overwrite = true) }
             }
-            runCatching {
-                java.nio.file.Files.move(
-                    tmpFile.toPath(),
-                    dataFile.toPath(),
-                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                    java.nio.file.StandardCopyOption.ATOMIC_MOVE
-                )
-            }.getOrElse {
-                java.nio.file.Files.move(
-                    tmpFile.toPath(),
-                    dataFile.toPath(),
-                    java.nio.file.StandardCopyOption.REPLACE_EXISTING
-                )
-            }
-        }.onFailure {
-            runCatching { dataFile.writeText(json.encodeToString(currentData)) }
-                .onFailure { err -> err.printStackTrace() }
-        }
+            writeSafely(dataFile, json.encodeToString(currentData))
+        }.onFailure { it.printStackTrace() } // A failed save leaves the previous file untouched
     }
 
     fun getFavorites(): List<SavedManga> = currentData.favorites.sortedByDescending { it.addedAt }
@@ -532,6 +535,7 @@ class UserDataStore(
     fun getPerMangaReaderSettings(mangaId: Long): PerMangaReaderSettings? =
         currentData.perMangaReaderSettings[mangaId]
 
+    @Synchronized
     fun savePerMangaReaderSettings(mangaId: Long, prefs: PerMangaReaderSettings) {
         currentData = currentData.copy(
             perMangaReaderSettings = currentData.perMangaReaderSettings + (mangaId to prefs)
@@ -540,6 +544,7 @@ class UserDataStore(
     }
 
     @OptIn(DirectParsersAccess::class)
+    @Synchronized
     fun toggleFavorite(manga: Manga, source: MangaParserSource): Boolean {
         val exists = isFavorite(manga.id)
         val updatedFavorites = if (exists) {
@@ -591,10 +596,11 @@ class UserDataStore(
 
     fun exportBackupTo(targetFile: File) {
         val exportPayload = currentData.copy(exportedAt = System.currentTimeMillis())
-        targetFile.writeText(json.encodeToString(exportPayload))
+        writeSafely(targetFile, json.encodeToString(exportPayload))
     }
 
     // Restores & merges a backup JSON file without losing existing newer progress
+    @Synchronized
     fun importBackupFrom(backupFile: File): Pair<Int, Int> {
         val imported = json.decodeFromString<KotatsuBackupData>(backupFile.readText())
         // Merge Favorites by ID (keep existing + add new from backup)
@@ -640,6 +646,7 @@ class UserDataStore(
         removeUpdateFeedItem(mangaId)
     }
 
+    @Synchronized
     fun clearNewChaptersBadge(mangaId: Long) {
         val existing = currentData.cachedDetails[mangaId] ?: return
         if (existing.newChaptersCount > 0) {
@@ -654,6 +661,7 @@ class UserDataStore(
      * compared to the previously cached list.
      */
     @OptIn(DirectParsersAccess::class)
+    @Synchronized
     fun updateCachedDetails(
         manga: Manga,
         source: MangaParserSource,
@@ -721,6 +729,7 @@ class UserDataStore(
 
     }
 
+    @Synchronized
     fun removeFavorite(mangaId: Long) {
         currentData = currentData.copy(
             favorites = currentData.favorites.filterNot { it.id == mangaId },
@@ -771,6 +780,7 @@ class UserDataStore(
         saveToDisk()
     }
 
+    @Synchronized
     fun resetReadChapters(mangaId: Long) {
         val existing = getHistoryForManga(mangaId) ?: return
         val updatedEntry = existing.copy(
@@ -825,6 +835,7 @@ class UserDataStore(
      * Imports favorites and reading history from an official Android Kotatsu `.bk.zip` backup file,
      * merging them safely with existing desktop data.
      */
+    @Synchronized
     fun importKotatsuAndroidZip(zipFile: File): Pair<Int, Int> {
         var favouritesJsonText: String? = null
         var historyJsonText: String? = null
@@ -908,6 +919,7 @@ class UserDataStore(
         return importedFavorites.size to importedHistory.size
     }
 
+    @Synchronized
     fun updateFavoriteNewChapterCount(mangaId: Long, newCount: Int, latestTotalChapters: Int) {
         val updatedFavorites = currentData.favorites.map { fav ->
             if (fav.id == mangaId) {
@@ -921,6 +933,7 @@ class UserDataStore(
         saveToDisk()
     }
 
+    @Synchronized
     fun clearFavoriteNewChapterBadge(mangaId: Long, currentTotalChapters: Int = 0) {
         val updatedFavorites = currentData.favorites.map { fav ->
             if (fav.id == mangaId) {
@@ -935,6 +948,7 @@ class UserDataStore(
         clearNewChaptersBadge(mangaId)
     }
 
+    @Synchronized
     fun toggleFavoriteNotify(mangaId: Long): Boolean {
         var updatedState = true
         currentData = currentData.copy(
@@ -952,6 +966,7 @@ class UserDataStore(
     fun isNotifyEnabled(mangaId: Long): Boolean =
         currentData.favorites.find { it.id == mangaId }?.notifyOnUpdates == true
 
+    @Synchronized
     fun toggleHistoryNotify(entry: ReadingHistoryEntry): Boolean {
         val existingFav = currentData.favorites.find { it.id == entry.manga.id }
         return if (existingFav != null) {
@@ -970,6 +985,7 @@ class UserDataStore(
     fun getTrackedBindings(mangaId: Long): List<TrackedMangaBinding> =
         currentData.trackedManga[mangaId].orEmpty()
 
+    @Synchronized
     fun saveTrackedBinding(mangaId: Long, binding: TrackedMangaBinding) {
         val existing = currentData.trackedManga[mangaId].orEmpty()
             .filterNot { it.trackerId == binding.trackerId }
@@ -979,6 +995,7 @@ class UserDataStore(
         saveToDisk()
     }
 
+    @Synchronized
     fun removeTrackedBinding(mangaId: Long, trackerId: String) {
         val updated = currentData.trackedManga[mangaId].orEmpty()
             .filterNot { it.trackerId == trackerId }
@@ -990,6 +1007,7 @@ class UserDataStore(
     }
 
     @OptIn(DirectParsersAccess::class)
+    @Synchronized
     fun applyRemoteProgress(
         manga: Manga,
         source: MangaParserSource,
@@ -1035,6 +1053,7 @@ class UserDataStore(
 
     fun getCategories(): List<FavoriteCategory> = currentData.categories.sortedBy { it.order }
 
+    @Synchronized
     fun renameCategory(categoryId: String, newName: String) {
         val clean = newName.trim()
         if (clean.isBlank()) return
@@ -1044,6 +1063,7 @@ class UserDataStore(
         saveToDisk()
     }
 
+    @Synchronized
     fun reorderCategories(orderedIds: List<String>) {
         val orderMap = orderedIds.withIndex().associate { it.value to it.index }
         currentData = currentData.copy(
@@ -1054,6 +1074,7 @@ class UserDataStore(
         saveToDisk()
     }
 
+    @Synchronized
     fun createCategory(name: String): FavoriteCategory? {
         val clean = name.trim()
         if (clean.isBlank()) return null
@@ -1067,6 +1088,7 @@ class UserDataStore(
         return newCat
     }
 
+    @Synchronized
     fun deleteCategory(categoryId: String) {
         currentData = currentData.copy(
             categories = currentData.categories.filterNot { it.id == categoryId },
@@ -1077,6 +1099,7 @@ class UserDataStore(
         saveToDisk()
     }
 
+    @Synchronized
     fun setFavoriteCategories(mangaId: Long, categoryIds: Set<String>) {
         currentData = currentData.copy(
             favorites = currentData.favorites.map { fav ->
@@ -1117,6 +1140,7 @@ class UserDataStore(
     }
 
     @OptIn(DirectParsersAccess::class)
+    @Synchronized
     fun migrateMangaSource(
         oldMangaId: Long,
         newManga: Manga,
@@ -1190,6 +1214,7 @@ class UserDataStore(
     fun getUpdateFeed(): List<UpdateFeedItem> =
         currentData.updateFeed.sortedByDescending { it.foundAt }
 
+    @Synchronized
     fun recordUpdateFeedItem(
         manga: SavedManga,
         newChaptersCount: Int,
@@ -1212,6 +1237,7 @@ class UserDataStore(
         saveToDisk()
     }
 
+    @Synchronized
     fun removeUpdateFeedItem(mangaId: Long) {
         currentData = currentData.copy(
             updateFeed = currentData.updateFeed.filterNot { it.mangaId == mangaId }
@@ -1219,6 +1245,7 @@ class UserDataStore(
         saveToDisk()
     }
 
+    @Synchronized
     fun clearAllUpdateFeed() {
         currentData = currentData.copy(
             updateFeed = emptyList(),
@@ -1249,6 +1276,7 @@ class UserDataStore(
             put("source", kotlinx.serialization.json.JsonPrimitive(sourceName.substringAfter("plugin.jar:")))
             put("nsfw", kotlinx.serialization.json.JsonPrimitive(isNsfw))
         }
+    @Synchronized
     fun mergeAndBuildKotatsuSyncFavouritesPayload(remoteRoot: JsonObject): JsonObject {
         val remoteCategories = remoteRoot["categories"]?.jsonArray.orEmpty()
         val remoteFavourites = remoteRoot["favourites"]?.jsonArray.orEmpty()
@@ -1433,6 +1461,7 @@ class UserDataStore(
         }
     }
 
+    @Synchronized
     fun mergeAndBuildKotatsuSyncHistoryPayload(remoteRoot: JsonObject): JsonObject {
         val remoteHistory = remoteRoot["history"]?.jsonArray.orEmpty()
         val remoteMangaJsonById = LinkedHashMap<Long, JsonObject>()

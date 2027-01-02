@@ -156,6 +156,31 @@ fun main(args: Array<String>) {
 
         var isReadingChapter by remember { mutableStateOf(false) }
 
+        // The window content (and its update checks) is not created until the window is first shown
+        var windowWasShown by remember { mutableStateOf(!startMinimized) }
+        LaunchedEffect(isWindowVisible) { if (isWindowVisible) windowWasShown = true }
+        LaunchedEffect(userStore, preloadedService) {
+            val store = userStore ?: return@LaunchedEffect
+            val service = preloadedService ?: return@LaunchedEffect
+            if (windowWasShown) return@LaunchedEffect
+            delay(30_000L.milliseconds) // Give the network time to connect after boot
+            if (!windowWasShown && store.getSettings().checkAppUpdatesOnStartup) {
+                val update = AppUpdateChecker.checkForUpdate().getOrNull()
+                if (update != null && update.versionTag != store.getSettings().skippedAppVersion) {
+                    DesktopNotifier.notifyNewChapters(
+                        title = "Kotatsu Desktop Update Available",
+                        message = "${update.title} (${update.versionTag}) is ready to download!"
+                    )
+                }
+            }
+            while (!windowWasShown) {
+                runCatching { BackgroundUpdateChecker.runIfDue(store, service) }
+                    .onFailure { println("BACKGROUND CHECK FAILED: ${it.message}") }
+                appSettings = store.getSettings()
+                delay((15 * 60_000L).milliseconds)
+            }
+        }
+
         LaunchedEffect(Unit) {
             SingleInstanceManager.startListening {
                 restoreMainWindow()
@@ -371,7 +396,8 @@ fun main(args: Array<String>) {
                     val update = AppUpdateChecker.checkForUpdate().getOrNull()
                     if (update != null && update.versionTag != appSettings.skippedAppVersion) {
                         availableAppUpdate = update
-                        DesktopNotifier.notifyNewChapters(
+                        // A hidden start has already sent this popup
+                        if (!startMinimized) DesktopNotifier.notifyNewChapters(
                             title = "Kotatsu Desktop Update Available",
                             message = "${update.title} (${update.versionTag}) is ready to download!"
                         )

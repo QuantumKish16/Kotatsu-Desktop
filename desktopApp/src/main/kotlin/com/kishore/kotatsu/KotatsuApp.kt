@@ -317,70 +317,11 @@ fun KotatsuApp(
         favoritesList,
         historyList
     ) {
-        val watchedTitles = userStore.getWatchedTitlesForUpdateCheck(appSettings.notifyAllTitles)
-        if (!appSettings.autoCheckUpdatesEnabled || watchedTitles.isEmpty()) return@LaunchedEffect
-
-        val intervalMillis = appSettings.updateCheckIntervalHours.coerceAtLeast(1) * 3_600_000L
         while (true) {
-            val now = System.currentTimeMillis()
-            if (now - appSettings.lastAutoUpdateCheckMillis >= intervalMillis) {
-                val updatedTitles = mutableListOf<String>()
-                var totalNewChapters = 0
-
-                preloadedService.checkFavoritesForUpdates(watchedTitles).collect { result ->
-
-                val freshChapters = result.freshDetails.chapters.orEmpty()
-                    val latestCount = freshChapters.size
-                    val newlyDetected = userStore.updateCachedDetails(
-                        manga = result.freshDetails,
-                        source = result.source,
-                        freshChapters = freshChapters,
-                        isBackgroundUpdateCheck = true
-                    )
-                    val baseline = result.savedManga.lastCheckedChapterCount
-                    val countDiff = if (baseline > 0) (latestCount - baseline).coerceAtLeast(0) else 0
-                    val diff = maxOf(newlyDetected, countDiff)
-
-                    if (diff > 0) {
-                        val combinedUnread = result.savedManga.newChaptersCount + diff
-                        userStore.updateFavoriteNewChapterCount(
-                            mangaId = result.savedManga.id,
-                            newCount = combinedUnread,
-                            latestTotalChapters = latestCount
-                        )
-                        updatedTitles.add("${result.savedManga.title} (+$diff)")
-                        totalNewChapters += diff
-                        val latestChTitle = freshChapters.lastOrNull()?.title
-                            ?: freshChapters.firstOrNull()?.title.orEmpty()
-                        userStore.recordUpdateFeedItem(
-                            manga = result.savedManga,
-                            newChaptersCount = diff,
-                            latestChapterTitle = latestChTitle
-                        )
-                    } else if (latestCount > 0 && baseline == 0) {
-                        userStore.updateFavoriteNewChapterCount(
-                            mangaId = result.savedManga.id,
-                            newCount = result.savedManga.newChaptersCount,
-                            latestTotalChapters = latestCount
-                        )
-                    }
-                }
-
-                refreshUserData()
-                onSettingsChanged(userStore.getSettings().copy(lastAutoUpdateCheckMillis = System.currentTimeMillis()))
-
-                if (totalNewChapters > 0) {
-                    val summary = if (updatedTitles.size == 1) {
-                        "${updatedTitles.first()} is now available!"
-                    } else {
-                        "$totalNewChapters new chapters across ${updatedTitles.size} manga: ${updatedTitles.take(3).joinToString(", ")}"
-                    }
-                    updateBannerText = summary
-                    if (appSettings.notifyOnNewChapters) {
-                        DesktopNotifier.notifyNewChapters("New Manga Chapters Available", summary)
-                    }
-                }
-            }
+            val summary = BackgroundUpdateChecker.runIfDue(userStore, preloadedService)
+            refreshUserData()
+            onSettingsChanged(userStore.getSettings())
+            if (summary != null) updateBannerText = summary
             delay((15 * 60_000L).milliseconds)
         }
     }
