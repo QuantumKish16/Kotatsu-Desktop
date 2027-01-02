@@ -1,27 +1,17 @@
-# Kotatsu Desktop v0.4.9 – Release Notes
-
-A minor update focused on sync, reading comfort and performance.
+# Kotatsu Desktop v0.5.0 – Release Notes
 
 ## New
-- **App language setting** with Tamil for navigation and several screens. Untranslated text stays in English.
-- **Auto reader mode**: new titles open in single page for manga and webtoon mode for manhua, manhwa and webtoons.
-- **Animations**: cover transitions, tab fade and rise, animated list changes, expandable synopsis and cover hover zoom, with a settings popup.
-- **Click behaviour option**: choose between resuming reading and opening details.
-- **Retry** for failed pages and chapters in the reader.
+- **What's New popup** after each update, also available from Settings
+- **Background sync** when the app starts hidden with Windows
+- **Star on GitHub** and **Take survey** buttons in the What's New popup
 
 ## Improved
-- Sync now runs when your history or library changes, on reader open and close, and when you return to the app.
-- The next chapter preloads as you near the end of the current one.
-- Smoother scrolling, lower CPU usage and a faster-feeling launch.
-- The sidebar starts folded.
-- AI model downloads are more robust.
-- Updated manga source parsers.
-- Snow now appears only during the Christmas season.
+- Release notes are now formatted instead of showing raw Markdown
+- Safer saving of your library and history, with recovery from backups
 
 ## Fixed
-- The new-chapter badge clears after you read the latest chapter.
-- AVIF covers load, with a fallback when a large cover fails.
-- Start screen and restore from tray.
-- The Pause button no longer reverts during a model download.
+- New-chapter and update alerts now appear after a hidden start, without opening the app first
+- In-app update not installing on Windows
+- Splash image path
 
-**Full changelog**: https://github.com/QuantumKish16/Kotatsu-Desktop/compare/v0.4.8...v0.4.9
+**Full changelog**: https://github.com/QuantumKish16/Kotatsu-Desktop/compare/v0.4.9...v0.5.0

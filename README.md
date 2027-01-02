@@ -60,16 +60,16 @@ Runs **100% locally** on your machine via ONNX Runtime (CPU with optional Direct
 
 ---
 
-##  Installation (`v0.4.9`)
+##  Installation (`v0.5.0`)
 
-Download the latest **`v0.4.9`** build from the [**Releases**](https://github.com) page:
+Download the latest **`v0.5.0`** build from the [**Releases**](https://github.com) page:
 
 ### Windows 10 / 11
 
 #### Option 1: Windows Installer (`.msi`) — *Recommended*
-1. Download **`KotatsuDesktop-0.4.9.msi`**.
+1. Download **`KotatsuDesktop-0.5.0.msi`**.
 2. Double-click the installer *(if Windows SmartScreen appears, click **More info → Run anyway**)*.
-   - **Upgrading from an older `0.4.x` release:** Run the `0.4.9` `.msi` directly—Windows Installer upgrades your existing installation automatically while preserving all user data.
+   - **Upgrading from an older release:** Run the `0.5.0` `.msi` directly—Windows Installer upgrades your existing installation automatically while preserving all user data.
 3. Launch **Kotatsu Desktop** from your Desktop shortcut or Start Menu.
 
 #### Option 2: Portable Version (`.zip`) — *No Installation Required*
@@ -81,18 +81,18 @@ Download the latest **`v0.4.9`** build from the [**Releases**](https://github.co
 
 #### Debian / Ubuntu / Linux Mint (`.deb`)
 ```bash
-      sudo apt install ./kotatsu-desktop_0.4.9-1_amd64.deb
+      sudo apt install ./kotatsu-desktop_0.5.0-1_amd64.deb
 ```
 #### Fedora / RHEL / openSUSE (`.rpm`)
 ```bash
-sudo dnf install ./kotatsu-desktop-0.4.9-1.x86_64.rpm
+sudo dnf install ./kotatsu-desktop-0.5.0-1.x86_64.rpm
 ```
 ### Cross-Platform Runnable JAR (Windows / Linux / macOS)
 Requires **Java 21+** installed on your system:
 ````bash
-java -jar KotatsuDesktop-linux-x64-0.4.9.jar
+java -jar KotatsuDesktop-linux-x64-0.5.0.jar
 # or on Windows:
-java -jar KotatsuDesktop-windows-x64-0.4.9.jar
+java -jar KotatsuDesktop-windows-x64-0.5.0.jar
 ````
 **User Data Preservation**: 
 All builds store your library, reading history, bookmarks, settings, downloads, ONNX models, and caches in ~/.kotatsu-desktop (%USERPROFILE%\.kotatsu-desktop on Windows), completely separate from application binaries.
