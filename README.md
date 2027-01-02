@@ -174,3 +174,14 @@ All builds store your library, reading history, bookmarks, settings, downloads, 
 ##  Support & License
 
 ***If you find Kotatsu Desktop useful, consider supporting development on GitHub Sponsors.***
+
+---
+## Disclaimer
+
+Kotatsu Desktop is an unofficial, community-built desktop app. It is not affiliated with or endorsed by the original Kotatsu or Kotatsu-Redo teams, or by any content source it can access.
+
+The developers do not host, store or distribute any manga or other content. ***The app works like a web browser***: content is loaded from third-party websites, which are responsible for it. ***Send copyright or DMCA takedown requests to the website hosting the content.***
+
+You are responsible for using the app in line with the laws where you live and the terms of the sites you visit. Please support creators by buying official releases where available.
+
+The software is provided without warranty, as set out in the **GPL-3.0 license**.
