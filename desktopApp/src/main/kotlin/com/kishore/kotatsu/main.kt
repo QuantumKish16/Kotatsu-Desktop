@@ -103,6 +103,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -173,7 +174,21 @@ fun main(args: Array<String>) {
                     )
                 }
             }
+            var syncedSinceStart = false
             while (!windowWasShown) {
+                // Sync first, so the chapter check sees what was read on the phone
+                KotatsuSyncClient.mutex.withLock {
+                    val s = store.getSettings()
+                    val interval = s.kotatsuSyncIntervalHours.coerceAtLeast(1) * 3_600_000L
+                    // Once right after boot, then at the interval chosen in Settings
+                    if (s.kotatsuSyncEnabled && s.kotatsuSyncToken.isNotBlank() &&
+                        (!syncedSinceStart || System.currentTimeMillis() - s.lastKotatsuSyncMillis >= interval)
+                    ) {
+                        KotatsuSyncClient.syncAll(s, store) { store.updateSettings(it) }
+                            .onSuccess { syncedSinceStart = true }
+                            .onFailure { println("BACKGROUND SYNC FAILED: ${it.message}") }
+                    }
+                }
                 runCatching { BackgroundUpdateChecker.runIfDue(store, service) }
                     .onFailure { println("BACKGROUND CHECK FAILED: ${it.message}") }
                 appSettings = store.getSettings()

@@ -3238,6 +3238,8 @@ fun SettingsScreen(
                     var isCheckingAppUpdate by remember { mutableStateOf(false) }
                     var appUpdateStatusMessage by remember { mutableStateOf<String?>(null) }
                     var manualUpdateRelease by remember { mutableStateOf<AppReleaseInfo?>(null) }
+                    var currentNotes by remember { mutableStateOf<String?>(null) }
+                    currentNotes?.let { WhatsNewDialog(it, onDismiss = { currentNotes = null }) }
                     var showLicensesDialog by remember { mutableStateOf(false) }
                     val aboutIcon = rememberIcoPainter("app_icon.ico")
                     val isWindowsOs = remember { System.getProperty("os.name").orEmpty().contains("win", ignoreCase = true) }
@@ -3320,6 +3322,20 @@ fun SettingsScreen(
                                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(if (isCheckingAppUpdate) "Checking..." else "Check for Updates")
+                                }
+
+                                OutlinedButton(
+                                    onClick = {
+                                        settingsScope.launch {
+                                            AppUpdateChecker.fetchCurrentReleaseNotes()
+                                                .onSuccess {
+                                                    currentNotes = it.ifBlank { "No release notes for this version." }
+                                                }
+                                                .onFailure { appUpdateStatusMessage = "Couldn't load release notes: ${it.message}" }
+                                        }
+                                    }
+                                ) {
+                                    Text("View What's New")
                                 }
 
                                 OutlinedButton(onClick = { showAboutFeedback = true }) {

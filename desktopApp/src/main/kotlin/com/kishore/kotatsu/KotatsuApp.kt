@@ -352,7 +352,7 @@ fun KotatsuApp(
 
     // Sync like the phone app: when something changes, with an occasional background check
     val syncScope = rememberCoroutineScope()
-    val syncMutex = remember { Mutex() }
+    val syncMutex = KotatsuSyncClient.mutex
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     val isReading = readerState != null
     val syncOn = appSettings.kotatsuSyncEnabled && appSettings.kotatsuSyncToken.isNotBlank()

@@ -17,6 +17,9 @@ data class KotatsuSyncSummary(
 
 object KotatsuSyncClient {
 
+    // Shared so the hidden-start loop and the open window never sync at the same time
+    val mutex = kotlinx.coroutines.sync.Mutex()
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
